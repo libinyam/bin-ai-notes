@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>② 感受野：叠几层就能看到多大</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 3 章目录</a>
+  <a href="0-why-cnn.html">⓪ 为什么要 CNN</a>
+  <a href="1-convolution.html">① 卷积</a>
+  <a href="2-receptive-field.html" class="cur">② 感受野</a>
+  <a href="3-pooling.html">③ 池化</a>
+</nav>
+
+<h1>② 感受野：叠几层就能看到多大</h1>
+<p class="lead">局部性的代价是每个输出只看 3×3 这么一小块。那网络怎么认出占满整张图的物体？答案是一层层叠起来：上一层的一格已经汇总了下面一块，再在它上面开 3×3 的窗口，就等于看了输入上更大的一块。</p>
+<p><b>感受野</b>：某一层的一个输出格子，最终依赖输入图上的哪一块区域。它的边长记作 <span class="math">r</span>。</p>
+
+<div class="controls">
+  <label>预设
+    <select id="preset">
+      <option value="a">三层 3×3 卷积，步长 1</option>
+      <option value="b" selected>卷积 → 池化 → 卷积 → 池化 → 卷积</option>
+      <option value="c">三层 3×3 卷积，步长 2</option>
+      <option value="d">六层 3×3 卷积，步长 1</option>
+    </select>
+  </label>
+  <label>输入边长 <input type="number" id="n0" min="4" max="64" style="width:64px"></label>
+  <label><input type="checkbox" id="heat" checked> 按“路径数”深浅着色</label>
+</div>
+
+<table class="t" id="layerTable"></table>
+<div class="controls"><button id="addConv">＋ 加一层 3×3 卷积</button><button id="addPool">＋ 加一层 2×2 池化</button></div>
+<p class="small muted">层都不补零（补零只改变边界上的格子，不改变感受野大小）。点任意一层的任意格子，看它在下面每一层依赖哪些格子。</p>
+
+<div class="row" id="stack" style="align-items:flex-end"></div>
+
+<div class="box" id="info"></div>
+
+<h2>公式从哪来</h2>
+<p>记 <span class="math">j<sub>l</sub></span> 为第 <span class="math">l</span> 层相邻两格在输入上相隔多少像素，也就是前 <span class="math">l</span> 层步长之积（<span class="math">j<sub>0</sub> = 1</span>）。第 <span class="math">l</span> 层的核在第 <span class="math">l−1</span> 层上横跨 <span class="math">k<sub>l</sub></span> 格，这些格子的感受野一个挨一个、每两个错开 <span class="math">j<sub>l−1</sub></span> 个像素，所以</p>
+<p class="math" style="font-size:17px;text-align:center">r<sub>l</sub> = r<sub>l−1</sub> + (k<sub>l</sub> − 1) · j<sub>l−1</sub>，&nbsp;&nbsp; j<sub>l</sub> = j<sub>l−1</sub> · s<sub>l</sub>，&nbsp;&nbsp; r<sub>0</sub> = 1</p>
+<div class="note">
+  <p><b>看三个预设的差别。</b>步长全是 1 时，每加一层 3×3 感受野只长 2（3, 5, 7, …），线性增长。只要中间有步长 2 的池化或卷积，<span class="math">j</span> 翻倍，后面每层的增量也翻倍，感受野按指数长。所以真实网络总会隔几层下采样一次。</p>
+  <p><b>深浅着色是什么。</b>格子越深，说明从选中格子往下有越多条路径经过它。中间的像素被反复用到，边上的只被用一次，所以“实际起作用”的区域比公式算出的方框更集中在中间，这叫有效感受野。</p>
+  <p><b>和层级特征的关系。</b>浅层格子感受野小，只能对边缘、颜色这种小局部有反应；深层格子感受野大，才可能对“眼睛”“轮子”乃至整个物体有反应。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 3 章 · 交互演示 · 纯 HTML，双击即可打开</footer>
+</main>
+
+<script src="common.js"></script>
+<script>
+(function () {
+  const C = window.CNN;
+  const $ = id => document.getElementById(id);
+  const conv = (s) => ({ type: 'conv', k: 3, s: s || 1 });
+  const pool = () => ({ type: 'pool', k: 2, s: 2 });
+  const PRESETS = {
+    a: { n0: 13, layers: [conv(), conv(), conv()] },
+    b: { n0: 30, layers: [conv(), pool(), conv(), pool(), conv()] },
+    c: { n0: 31, layers: [conv(2), conv(2), conv(2)] },
+    d: { n0: 17, layers: [conv(), conv(), conv(), conv(), conv(), conv()] }
+  };
+  let layers, n0, sel;
+
+  function load(key) {
+    const P = PRESETS[key];
+    layers = P.layers.map(L => Object.assign({}, L)); n0 = P.n0; sel = null;
+    $('n0').value = n0; render();
+  }
+
+  function renderTable(sizes, chain) {
+    const t = $('layerTable');
+    let h = '<tr><th>层 l</th><th>类型</th><th>核 k</th><th>步长 s</th><th>边长 n</th><th>j<sub>l−1</sub>（前面步长之积）</th><th>感受野 r<sub>l</sub></th><th></th></tr>';
+    h += `<tr><td>0</td><td>输入</td><td>—</td><td>—</td><td>${sizes[0]}</td><td>—</td><td>1</td><td></td></tr>`;
+    layers.forEach((L, idx) => {
+      const l = idx + 1, prev = chain[l - 1];
+      h += `<tr><td>${l}</td>
+        <td><select data-i="${idx}" data-f="type"><option value="conv"${L.type === 'conv' ? ' selected' : ''}>卷积</option><option value="pool"${L.type === 'pool' ? ' selected' : ''}>池化</option></select></td>
+        <td><input type="number" min="1" max="7" value="${L.k}" data-i="${idx}" data-f="k" style="width:52px"></td>
+        <td><input type="number" min="1" max="4" value="${L.s}" data-i="${idx}" data-f="s" style="width:52px"></td>
+        <td>${sizes[l] >= 1 ? sizes[l] : '<span class="bad">太小</span>'}</td>
+        <td>${prev.j}</td>
+        <td class="mono">${prev.r} + (${L.k} − 1)·${prev.j} = <b>${chain[l].r}</b></td>
+        <td><button data-del="${idx}">删除</button></td></tr>`;
+    });
+    t.innerHTML = h;
+    t.querySelectorAll('[data-f]').forEach(el => el.onchange = () => {
+      const L = layers[+el.dataset.i], f = el.dataset.f;
+      if (f === 'type') { L.type = el.value; if (el.value === 'pool') { L.k = 2; L.s = 2; } else { L.k = 3; L.s = 1; } }
+      else L[f] = Math.max(1, parseInt(el.value) || 1);
+      sel = null; render();
+    });
+    t.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { layers.splice(+b.dataset.del, 1); sel = null; render(); });
+  }
+
+  function render() {
+    const sizes = C.layerSizes(n0, layers);
+    const chain = C.rfChain(layers);
+    renderTable(sizes, chain);
+    const bad = sizes.findIndex(n => n < 1);
+    const stack = $('stack');
+    stack.innerHTML = '';
+    if (bad >= 0) {
+      $('info').innerHTML = `<span class="bad">第 ${bad} 层边长不到 1。</span>把输入边长调大，或者减少层数、步长。`;
+      return;
+    }
+    const Lmax = layers.length;
+    if (!sel || sel.l > Lmax || sel.i >= sizes[sel.l] || sel.j >= sizes[sel.l]) {
+      const c = Math.floor(sizes[Lmax] / 2); sel = { l: Lmax, i: c, j: c };
+    }
+    const rows = C.pathCounts1d(layers, sizes, sel.l, sel.i);
+    const cols = C.pathCounts1d(layers, sizes, sel.l, sel.j);
+    const heat = $('heat').checked;
+
+    for (let m = 0; m <= Lmax; m++) {
+      const n = sizes[m];
+      const size = Math.max(7, Math.min(26, Math.floor(300 / n)));
+      const wrap = document.createElement('div'); wrap.className = 'panel';
+      const cap = document.createElement('div'); cap.className = 'cap';
+      cap.textContent = m === 0 ? `输入 ${n}×${n}` : `第 ${m} 层 ${layers[m - 1].type === 'conv' ? '卷积' : '池化'} ${n}×${n}`;
+      const g = document.createElement('div');
+      let mx = 0;
+      if (m < sel.l) for (const a of rows[m]) for (const b of cols[m]) mx = Math.max(mx, a * b);
+      C.drawGrid(g, n, n, size, (i, j, el) => {
+        el.classList.add('clickable');
+        if (m === sel.l && i === sel.i && j === sel.j) { el.style.background = 'var(--hot)'; }
+        else if (m < sel.l) {
+          const c = rows[m][i] * cols[m][j];
+          if (c) el.style.background = heat ? C.seqColor(0.15 * mx + c, 1.15 * mx) : '#9ec5fe';
+        }
+        el.title = `第 ${m} 层 (${i}, ${j})` + (m < sel.l ? `，路径数 ${rows[m][i] * cols[m][j]}` : '');
+        if (m > 0) el.onclick = () => { sel = { l: m, i, j }; render(); };
+      });
+      wrap.appendChild(cap); wrap.appendChild(g); stack.appendChild(wrap);
+    }
+
+    // 输入上依赖的范围
+    const nz = a => { const idx = a.map((v, k) => v ? k : -1).filter(k => k >= 0); return [idx[0], idx[idx.length - 1]]; };
+    const [ra, rb] = nz(rows[0]), [ca, cb] = nz(cols[0]);
+    const r = chain[sel.l].r;
+    $('info').innerHTML = sel.l === 0 ? '' :
+      `选中 <b>第 ${sel.l} 层的格子 (${sel.i}, ${sel.j})</b>（红色）。它依赖输入的第 ${ra}–${rb} 行、第 ${ca}–${cb} 列，` +
+      `也就是 <b>${rb - ra + 1}×${cb - ca + 1}</b> 的一块；按公式 r<sub>${sel.l}</sub> = <b>${r}</b>` +
+      (rb - ra + 1 === r ? ' <span class="ok">✓ 一致</span>' : ' <span class="bad">不一致</span>') +
+      `。输入一共 ${n0}×${n0}，这一格看到了其中 ${Math.round(100 * r * r / (n0 * n0))}% 的面积。<br>` +
+      `<span class="small muted">点更低的层的格子可以看浅层的感受野；点输入层不会选中。</span>`;
+  }
+
+  $('preset').onchange = e => load(e.target.value);
+  $('n0').onchange = e => { n0 = Math.max(4, Math.min(64, parseInt(e.target.value) || 4)); sel = null; render(); };
+  $('heat').onchange = render;
+  $('addConv').onclick = () => { layers.push(conv()); sel = null; render(); };
+  $('addPool').onclick = () => { layers.push(pool()); sel = null; render(); };
+  load('b');
+})();
+</script>
+</body>
+</html>

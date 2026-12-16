@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 章 CNN · 交互演示</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>第 3 章 · 卷积神经网络：交互演示</h1>
+<p class="lead">四页按一条线读：先看全连接处理图像有什么毛病，再看卷积怎么解决，最后看叠层和池化怎么让网络看到整张图。每页都能点、能拖、能改数。</p>
+<table class="t" style="width:100%">
+  <tr><th style="width:26%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
+  <tr><td style="text-align:left"><a href="0-why-cnn.html">⓪ 为什么要 CNN</a></td>
+      <td style="text-align:left">全连接处理图像的两个毛病：参数爆炸、不懂空间结构。局部性和平稳性两条先验怎么变成卷积。</td>
+      <td style="text-align:left">改图大小和通道数比参数量；打乱像素；挪动图案，对比全连接神经元和卷积特征图。</td></tr>
+  <tr><td style="text-align:left"><a href="1-convolution.html">① 卷积</a></td>
+      <td style="text-align:left">卷积到底在算什么；为什么卷积层就是被约束的 y = Wx（局部性 + 权重共享 = Toeplitz 矩阵）。</td>
+      <td style="text-align:left">逐步播放滑动窗口和乘加算式；换核（边缘、模糊、锐化）、改步长和补零；一维里切换全连接/局部/卷积，验证平移等变。</td></tr>
+  <tr><td style="text-align:left"><a href="2-receptive-field.html">② 感受野</a></td>
+      <td style="text-align:left">深层一个格子看到输入上多大一块；r<sub>l</sub> = r<sub>l−1</sub> + (k<sub>l</sub> − 1)·j<sub>l−1</sub>。</td>
+      <td style="text-align:left">编辑层的类型、核、步长；点任一层的格子，高亮它在下面每层依赖的区域和路径数。</td></tr>
+  <tr><td style="text-align:left"><a href="3-pooling.html">③ 池化</a></td>
+      <td style="text-align:left">池化做什么、为什么没有参数、为什么对小位移不敏感（以及它不完全不变）。</td>
+      <td style="text-align:left">切换取最大值/取平均；把输入上下左右挪动，数一数输入和输出各变了多少格。</td></tr>
+</table>
+<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，双击就能在浏览器里打开。数值和 <code>code/03-cnn/cnn_numpy.py</code> 里的 numpy 实现逐格对过。</p>
+<footer>《Bin 的 AI 学习笔记》第 3 章 · <a href="../../chapters/03-cnn/README.md">本章正文</a></footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>① 卷积：一组权重在图上滑动</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 3 章目录</a>
+  <a href="0-why-cnn.html">⓪ 为什么要 CNN</a>
+  <a href="1-convolution.html" class="cur">① 卷积</a>
+  <a href="2-receptive-field.html">② 感受野</a>
+  <a href="3-pooling.html">③ 池化</a>
+</nav>
+
+<h1>① 卷积：一组权重在图上滑动</h1>
+<p class="lead">上一页说，局部连接加权重共享就是卷积。这一页把它拆开看：一个 3×3 的核在图上一格一格地滑，每到一处做一次乘加，得到输出的一个数。</p>
+
+<p>一层卷积算的是</p>
+<p class="math" style="font-size:17px;text-align:center">y[i, j] = Σ<sub>u,v</sub> w[u, v] · x[i·s + u, j·s + v] + b</p>
+<p>其中 <span class="math">s</span> 是步长（stride），<span class="math">u, v</span> 跑遍核的 3×3 个位置。偏置 <span class="math">b</span> 这里取 0。</p>
+
+<h2>二维：看窗口怎么滑</h2>
+<div class="controls">
+  <label>输入图案
+    <select id="imgSel">
+      <option value="vedge">左暗右亮（竖直边缘）</option>
+      <option value="hedge">上暗下亮（水平边缘）</option>
+      <option value="diag">一条对角线</option>
+      <option value="square">中间一个方块</option>
+      <option value="rand">随机</option>
+    </select>
+  </label>
+  <label>卷积核
+    <select id="kerSel">
+      <option value="vedge">竖直边缘检测</option>
+      <option value="hedge">水平边缘检测</option>
+      <option value="blur">平均模糊</option>
+      <option value="sharpen">锐化</option>
+      <option value="id">恒等（只取中心）</option>
+      <option value="custom">自定义（直接改下面的数）</option>
+    </select>
+  </label>
+  <label>步长 s
+    <select id="strideSel"><option>1</option><option>2</option></select>
+  </label>
+  <label>补零 p
+    <select id="padSel"><option>0</option><option>1</option></select>
+  </label>
+</div>
+<p class="small muted">点输入格子可以在 0 和 1 之间切换（灰色的补零格不能改）；点输出格子直接跳到那一步。</p>
+
+<div class="row">
+  <div class="panel"><div class="cap" id="inCap">输入 x</div><div id="inGrid"></div></div>
+  <div class="panel"><div class="cap">卷积核 w（可直接改）</div><div id="kerGrid" class="kernel"></div></div>
+  <div class="panel"><div class="cap" id="outCap">输出 y</div><div id="outGrid"></div></div>
+</div>
+
+<div class="controls">
+  <button id="first" title="第一步">⏮</button>
+  <button id="prev" title="上一步">◀</button>
+  <button id="play" style="min-width:64px">▶ 播放</button>
+  <button id="next" title="下一步">▶</button>
+  <button id="last" title="全部算完">⏭</button>
+  <input type="range" id="step" min="0" value="0">
+  <span id="stepInfo" class="mono"></span>
+</div>
+<div class="calc" id="calc"></div>
+<p id="sizeInfo" class="small"></p>
+
+<div class="note" id="kernelNote"></div>
+
+<h2>一维：卷积层就是被约束的 y = Wx</h2>
+<p>把输入摊平成向量，任何一层线性层都写成 <span class="math">y = Wx</span>。卷积并没有跳出这个框架，只是对 <span class="math">W</span> 加了两条约束。下面用一维看最清楚：输入 8 个数，核长 3，输出 6 个数，所以 <span class="math">W</span> 是 6×8 的矩阵。</p>
+<div class="controls">
+  <span>W 的样子：</span>
+  <button data-mode="fc">全连接</button>
+  <button data-mode="local">只加局部性</button>
+  <button data-mode="conv" class="on">局部性 + 权重共享 = 卷积</button>
+</div>
+<div class="controls" id="w1dBox">
+  <span>核 w =</span>
+  <input type="number" step="0.5" value="-1" data-k="0" style="width:64px">
+  <input type="number" step="0.5" value="0" data-k="1" style="width:64px">
+  <input type="number" step="0.5" value="1" data-k="2" style="width:64px">
+  <button id="shiftX">把 x 向右平移一格</button>
+  <button id="resetX">恢复 x</button>
+</div>
+<div class="row" style="align-items:center">
+  <div class="panel"><div class="cap">W（鼠标指一行看它用到哪些输入）</div><div id="Wgrid"></div></div>
+  <div class="panel"><div class="cap">x</div><div id="xgrid"></div></div>
+  <div class="panel"><div class="cap">y = Wx</div><div id="ygrid"></div></div>
+  <div class="panel"><div class="cap">平移前的 y</div><div id="y0grid"></div></div>
+</div>
+<p id="paramInfo"></p>
+<p id="equiInfo"></p>
+<div class="note">
+  <p><b>两条约束各干了什么。</b>局部性让每一行只有一小段带状非零（第 i 个输出只看 x 的第 i 到 i+2 个数）；权重共享让每一行都用同一组 (w₀, w₁, w₂)，于是 W 沿对角线是常数，这种矩阵叫 Toeplitz 矩阵。参数从 48 个降到 18 个，再降到 3 个。</p>
+  <p><b>为什么叫“卷积”。</b>一个线性算子如果和平移可交换（先平移再算 = 先算再平移），它就一定是卷积，这一点在一维里就是“Toeplitz ⇔ 平移等变”。点上面的“平移”按钮可以验证：只有卷积模式下，y 也整体右移一格。</p>
+  <p><b>二维时</b> W 是“分块 Toeplitz、每块又是 Toeplitz”的矩阵，道理一样。<b>小细节：</b>数学上的卷积要把核翻转，框架里算的其实是互相关（不翻转）。但 w 是学出来的，翻不翻只差一个重新命名，所以大家照样叫卷积。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 3 章 · 交互演示 · 纯 HTML，双击即可打开</footer>
+</main>
+
+<script src="common.js"></script>
+<script>
+(function () {
+  const C = window.CNN;
+  const N = 7;
+  const IMAGES = {
+    vedge: () => C.zeros(N, N).map(r => r.map((_, j) => j >= 3 ? 1 : 0)),
+    hedge: () => C.zeros(N, N).map((r, i) => r.map(() => i >= 3 ? 1 : 0)),
+    diag: () => C.zeros(N, N).map((r, i) => r.map((_, j) => i === j ? 1 : 0)),
+    square: () => C.zeros(N, N).map((r, i) => r.map((_, j) => (i >= 2 && i <= 4 && j >= 2 && j <= 4) ? 1 : 0)),
+    rand: () => { const g = C.rng(Date.now() & 0xffff); return C.zeros(N, N).map(r => r.map(() => g() < 0.4 ? 1 : 0)); }
+  };
+  const KERNELS = {
+    vedge: [[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]],
+    hedge: [[-1, -1, -1], [0, 0, 0], [1, 1, 1]],
+    blur: [[1 / 9, 1 / 9, 1 / 9], [1 / 9, 1 / 9, 1 / 9], [1 / 9, 1 / 9, 1 / 9]],
+    sharpen: [[0, -1, 0], [-1, 5, -1], [0, -1, 0]],
+    id: [[0, 0, 0], [0, 1, 0], [0, 0, 0]]
+  };
+  const NOTES = {
+    vedge: '竖直边缘核 = 右列减左列。窗口里左右亮度一样时输出 0；窗口跨过“暗→亮”的竖直分界时输出为正，“亮→暗”时为负。换成“上暗下亮”的输入看看：它几乎不响应。',
+    hedge: '水平边缘核 = 下行减上行，只对上下的亮度跳变有反应。同一张图换不同的核，就是在问不同的局部问题。一层卷积通常有几十上百个核，每个核产生一张输出图（一个通道）。',
+    blur: '平均模糊核把 3×3 窗口取平均，输出是更“糊”的图。分数显示成小数。',
+    sharpen: '锐化核 = 5 倍中心减去上下左右，平坦区域输出不变，边缘处被放大。',
+    id: '恒等核只取窗口中心，所以（补零 p = 1、步长 1 时）输出和输入一模一样。',
+    custom: '自定义核：直接改中间那个 3×3 里的数字，输出会立刻重算。'
+  };
+
+  let x = IMAGES.vedge(), w = C.clone(KERNELS.vedge), s = 1, p = 0, step = 0, timer = null;
+  const $ = id => document.getElementById(id);
+
+  function geom() {
+    const xp = C.padArr(x, p), y = C.conv2d(x, w, s, p);
+    return { xp, y, oh: y.length, ow: y[0] ? y[0].length : 0 };
+  }
+
+  function render() {
+    const { xp, y, oh, ow } = geom();
+    const T = oh * ow;
+    step = Math.min(step, T - 1);
+    const ci = Math.floor(step / ow), cj = step % ow;
+    const r0 = ci * s, c0 = cj * s;
+    const m = Math.max(1, C.maxAbs(y));
+
+    $('inCap').textContent = p ? `输入 x（${N}×${N}，外圈灰色是补的 0）` : `输入 x（${N}×${N}）`;
+    C.drawGrid($('inGrid'), xp.length, xp.length, 34, (i, j, el) => {
+      const isPad = i < p || j < p || i >= N + p || j >= N + p;
+      const v = xp[i][j];
+      el.textContent = C.fmt(v);
+      if (isPad) el.classList.add('pad');
+      else {
+        el.style.background = v ? '#57606a' : '#fff';
+        el.style.color = v ? '#fff' : '#1f2328';
+        el.classList.add('clickable');
+        el.onclick = () => { x[i - p][j - p] = x[i - p][j - p] ? 0 : 1; $('imgSel').value = 'rand'; render(); };
+      }
+      if (i >= r0 && i < r0 + 3 && j >= c0 && j < c0 + 3) {
+        el.classList.add('win');
+        el.style.background = isPad ? '#dbeafe' : (v ? '#1e4b8f' : '#dbeafe');
+      }
+    });
+
+    // 卷积核：可编辑
+    const kg = $('kerGrid');
+    if (!kg.dataset.built) {
+      C.drawGrid(kg, 3, 3, 62, (i, j, el) => {
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.step = '0.5';
+        inp.oninput = () => { const v = parseFloat(inp.value); w[i][j] = isNaN(v) ? 0 : v; $('kerSel').value = 'custom'; showNote(); render(); };
+        el.appendChild(inp);
+      });
+      kg.dataset.built = '1';
+    }
+    kg.querySelectorAll('input').forEach((inp, idx) => {
+      const i = Math.floor(idx / 3), j = idx % 3;
+      if (document.activeElement !== inp) inp.value = C.fmt(w[i][j], 3);
+      inp.parentElement.style.background = C.divColor(w[i][j], Math.max(1e-9, C.maxAbs(w)));
+    });
+
+    $('outCap').textContent = `输出 y（${oh}×${ow}）`;
+    C.drawGrid($('outGrid'), oh, ow, 40, (i, j, el) => {
+      const k = i * ow + j;
+      if (k <= step) {
+        const bg = C.divColor(y[i][j], m);
+        el.style.background = bg; el.style.color = C.textOn(bg);
+        el.textContent = C.fmt(y[i][j]);
+      } else { el.textContent = '·'; el.classList.add('dim'); }
+      if (k === step) el.classList.add('sel');
+      el.classList.add('clickable');
+      el.onclick = () => { stop(); step = k; render(); };
+    });
+
+    $('step').max = T - 1; $('step').value = step;
+    $('stepInfo').textContent = `第 ${step + 1} / ${T} 步 · 输出位置 (i, j) = (${ci}, ${cj})`;
+
+    // 乘加算式
+    const lines = [];
+    let sum = 0;
+    for (let u = 0; u < 3; u++) {
+      const terms = [];
+      for (let v = 0; v < 3; v++) {
+        const a = w[u][v], b = xp[r0 + u][c0 + v];
+        sum += a * b;
+        terms.push(`(${C.fmt(a, 3)})·${C.fmt(b)}`.padStart(12));
+      }
+      lines.push((u === 0 ? `y[${ci},${cj}] = ` : ' '.repeat(`y[${ci},${cj}] = `.length)) + terms.join(' + ') + (u < 2 ? ' +' : ''));
+    }
+    lines.push(' '.repeat(`y[${ci},${cj}] = `.length - 2) + '= ' + C.fmt(sum, 3));
+    $('calc').textContent = lines.join('\n');
+
+    $('sizeInfo').innerHTML = `输出边长 = ⌊(n + 2p − k) / s⌋ + 1 = ⌊(${N} + 2·${p} − 3) / ${s}⌋ + 1 = <b>${oh}</b>。` +
+      `整张输出只用了这 9 个数（加一个偏置），无论图多大。`;
+  }
+
+  function showNote() { $('kernelNote').textContent = NOTES[$('kerSel').value]; }
+  function stop() { if (timer) { clearInterval(timer); timer = null; $('play').textContent = '▶ 播放'; } }
+  function total() { const g = geom(); return g.oh * g.ow; }
+
+  $('imgSel').onchange = e => { x = IMAGES[e.target.value](); render(); };
+  $('kerSel').onchange = e => { if (KERNELS[e.target.value]) w = C.clone(KERNELS[e.target.value]); showNote(); render(); };
+  $('strideSel').onchange = e => { s = +e.target.value; step = 0; render(); };
+  $('padSel').onchange = e => { p = +e.target.value; step = 0; render(); };
+  $('step').oninput = e => { stop(); step = +e.target.value; render(); };
+  $('first').onclick = () => { stop(); step = 0; render(); };
+  $('last').onclick = () => { stop(); step = total() - 1; render(); };
+  $('prev').onclick = () => { stop(); step = Math.max(0, step - 1); render(); };
+  $('next').onclick = () => { stop(); step = Math.min(total() - 1, step + 1); render(); };
+  $('play').onclick = () => {
+    if (timer) return stop();
+    if (step >= total() - 1) step = 0;
+    $('play').textContent = '⏸ 暂停';
+    timer = setInterval(() => { if (step >= total() - 1) return stop(); step++; render(); }, 600);
+  };
+
+  // ---------- 一维 ----------
+  const N1 = 8, X0 = [0, 0, 1, 1, 1, 0, 0, 0];
+  let x1 = X0.slice(), shifted = false, mode = 'conv', w1 = [-1, 0, 1], hoverRow = -1;
+  const PCOL = ['var(--w1)', 'var(--w2)', 'var(--w3)'];
+
+  function render1d() {
+    const g = C.rng(7);
+    const rand = () => Math.round((g() * 2 - 1) * 10) / 10;
+    const { W, pid, params } = C.linearMap1d(N1, w1, mode, rand);
+    const y = C.matvec(W, x1);
+    const y0 = C.matvec(W, X0);
+    const m = Math.max(1, ...y.map(Math.abs), ...y0.map(Math.abs));
+
+    const Wg = C.drawGrid($('Wgrid'), W.length, N1, 34, (i, j, el) => {
+      const id = pid[i][j];
+      if (id < 0) { el.textContent = '0'; el.classList.add('dim'); }
+      else {
+        el.textContent = C.fmt(W[i][j], 1);
+        if (mode === 'conv') { el.style.color = '#fff'; el.style.background = PCOL[id]; }
+        else { el.style.background = C.divColor(W[i][j], 1.2); }
+      }
+      if (i === hoverRow) el.style.outline = '2px solid var(--hot)';
+      el.onmouseenter = () => { if (hoverRow !== i) { hoverRow = i; render1d(); } };
+    });
+    $('Wgrid').onmouseleave = () => { if (hoverRow !== -1) { hoverRow = -1; render1d(); } };
+
+    C.drawGrid($('xgrid'), N1, 1, 34, (i, j, el) => {
+      el.textContent = x1[i];
+      el.style.background = x1[i] ? '#57606a' : '#fff'; el.style.color = x1[i] ? '#fff' : '#1f2328';
+      if (hoverRow >= 0 && (mode === 'fc' || (i >= hoverRow && i < hoverRow + 3))) el.classList.add('win');
+    });
+    const drawY = (id, vec) => C.drawGrid($(id), vec.length, 1, 40, (i, j, el) => {
+      const bg = C.divColor(vec[i], m); el.style.background = bg; el.style.color = C.textOn(bg);
+      el.textContent = C.fmt(vec[i], 1);
+      if (i === hoverRow && id === 'ygrid') el.classList.add('sel');
+    });
+    drawY('ygrid', y); drawY('y0grid', y0);
+    $('y0grid').parentElement.style.display = shifted ? '' : 'none';
+
+    const names = { fc: '全连接', local: '只加局部性（又叫局部连接层）', conv: '卷积' };
+    $('paramInfo').innerHTML = `<b>${names[mode]}</b>：W 里一共 <span class="big">${params}</span> 个可学参数` +
+      (mode === 'conv' ? '（三种颜色就是 w₀、w₁、w₂，每一行重复使用）' :
+       mode === 'local' ? '（每一行的 3 个数各不相同）' : '（每个格子都是独立参数）') + '。';
+    $('w1dBox').querySelectorAll('input').forEach(inp => inp.disabled = mode !== 'conv');
+
+    if (shifted) {
+      const ok = y.slice(1).every((v, i) => Math.abs(v - y0[i]) < 1e-9);
+      $('equiInfo').innerHTML = ok
+        ? '<span class="ok">✓ 输入右移一格，y 也正好右移一格。</span>这就是平移等变。'
+        : '<span class="bad">✗ 输入右移一格后，y 并不是原来的 y 右移一格。</span>每个位置的权重不一样，同一个图案换了位置就要重新学。';
+    } else $('equiInfo').textContent = '';
+  }
+
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(o => o.classList.toggle('on', o === b));
+    render1d();
+  });
+  $('w1dBox').querySelectorAll('input').forEach(inp => inp.oninput = () => {
+    const v = parseFloat(inp.value); w1[+inp.dataset.k] = isNaN(v) ? 0 : v; render1d();
+  });
+  $('shiftX').onclick = () => { x1 = [0].concat(X0.slice(0, N1 - 1)); shifted = true; render1d(); };
+  $('resetX').onclick = () => { x1 = X0.slice(); shifted = false; render1d(); };
+
+  showNote(); render(); render1d();
+})();
+</script>
+</body>
+</html>

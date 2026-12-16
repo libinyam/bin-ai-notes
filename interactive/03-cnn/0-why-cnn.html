@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>⓪ 为什么要 CNN：全连接处理图像的两个毛病</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 3 章目录</a>
+  <a href="0-why-cnn.html" class="cur">⓪ 为什么要 CNN</a>
+  <a href="1-convolution.html">① 卷积</a>
+  <a href="2-receptive-field.html">② 感受野</a>
+  <a href="3-pooling.html">③ 池化</a>
+</nav>
+
+<h1>⓪ 为什么要 CNN</h1>
+<p class="lead">第 1 章的多层网络（全连接网络）理论上什么函数都能逼近。可一旦拿它直接处理图像，马上碰到两个毛病：参数多到放不下，而且它完全不懂“图”的空间结构。CNN 就是冲着这两个毛病来的。这一页讲问题和思路，后面三页分别把卷积、感受野、池化拆开看。</p>
+
+<h2>毛病一：参数爆炸</h2>
+<p>把一张 H×W、C 个通道的图摊平成长度 HWC 的向量。假设下一层也想保留“每个位置一个特征”，输出 H×W×n（n 个通道），全连接层就要一个 (HWn)×(HWC) 的矩阵。调一调下面的数看看。</p>
+<div class="controls">
+  <label>图像
+    <select id="imgSize">
+      <option value="28,1">28×28 灰度（手写数字那么大）</option>
+      <option value="32,3">32×32 彩色</option>
+      <option value="224,3" selected>224×224 彩色（常见的分类网络输入）</option>
+    </select>
+  </label>
+  <label>输出通道数 n <input type="range" id="nOut" min="1" max="8" value="6"> <span id="nOutV" class="mono"></span></label>
+  <label>核大小 k <select id="kSel"><option>3</option><option>5</option></select></label>
+</div>
+<table class="t" id="paramTable" style="width:100%"></table>
+<p class="small muted">参数量都含偏置。条形是对数刻度，否则卷积那一条根本看不见。“float32 大小”按每个参数 4 字节算。</p>
+<p id="paramNote"></p>
+
+<h2>毛病二：不懂空间结构</h2>
+<h3>它不知道哪两个像素相邻</h3>
+<p>下面左边是一张图，右边是把像素按一个固定的方式打乱后的样子。对全连接层来说，这两种数据一样好学：把所有训练图都这样打乱，再把 W 的列按同样方式打乱，<span class="math">Wx</span> 一个数都不变。换句话说，“相邻像素关系更紧”这条图像最重要的信息，全连接层的结构里完全没有，只能靠海量数据自己去发现。</p>
+<div class="row">
+  <div class="panel"><div class="cap">原图</div><div id="permA"></div></div>
+  <div class="panel"><div class="cap">按固定方式打乱像素</div><div id="permB"></div></div>
+  <div class="panel" style="justify-content:center"><button id="reperm">换一种打乱方式</button></div>
+</div>
+
+<h3>图案挪个位置，就得重新学</h3>
+<p>设想全连接网络里有一个神经元，训练时学会了认左上角的“T”形，它的权重（中间那张图）就长成左上角一个 T。现在把输入里的 T 挪到别处，它的输出就掉下去了，因为别的位置上它的权重是 0。要在每个位置都认出 T，就得在每个位置各学一份权重，而且要求训练数据里 T 在每个位置都出现过。</p>
+<p>右边是用<b>同一个 3×3 的 T 形核</b>在整张图上滑一遍得到的特征图（这就是卷积）。T 挪到哪，特征图上的峰就跟到哪，峰值始终是 5。</p>
+<div class="controls">
+  <span>移动输入里的 T：</span>
+  <button id="tl">←</button><button id="tr">→</button><button id="tu">↑</button><button id="td">↓</button>
+  <button id="t0">回到原位</button>
+</div>
+<div class="row">
+  <div class="panel"><div class="cap">输入 10×10</div><div id="tIn"></div></div>
+  <div class="panel"><div class="cap">全连接神经元的权重（学成了左上角的 T）</div><div id="tW"></div></div>
+  <div class="panel"><div class="cap">卷积特征图 8×8（核 = 3×3 的 T）</div><div id="tConv"></div></div>
+</div>
+<div class="box" id="tInfo"></div>
+
+<h2>怎么解决：两条先验，两个结构</h2>
+<p>CNN 的办法是把我们对图像的两条常识直接写进网络结构，而不是指望网络自己学出来。</p>
+<table class="t">
+  <tr><th>先验</th><th>意思</th><th>写成的结构</th><th>效果</th></tr>
+  <tr><td>局部性</td><td style="text-align:left">一个像素主要和它附近的像素有关</td><td style="text-align:left">局部连接：每个输出只连输入上一个 k×k 窗口</td><td style="text-align:left">W 变成带状稀疏，参数少了几个数量级</td></tr>
+  <tr><td>平稳性</td><td style="text-align:left">同一种局部图案（比如一条竖边）出现在哪儿，意思都一样</td><td style="text-align:left">权重共享：所有位置用同一个核</td><td style="text-align:left">参数和图大小无关；自带平移等变</td></tr>
+</table>
+<p>两条合起来，就是<b>卷积</b>。<b>平移等变</b>是说：先把输入平移再做卷积，等于先做卷积再把输出平移，写成 <span class="math">f(Tx) = T f(x)</span>。上面那个实验里“峰跟着 T 走”就是它。等变还不是不变：峰的位置变了。要回答“图里有没有 T”，再对整张特征图取个最大值就行，那个数对平移就不变了。</p>
+<p>→ <a href="1-convolution.html">① 卷积</a>：看窗口怎么滑、乘加怎么算，以及卷积层为什么就是一个被约束的 <span class="math">y = Wx</span>。</p>
+
+<h2>新的问题：每层只看 3×3，怎么认出整只猫</h2>
+<p>局部性是把双刃剑：一层卷积的输出只看到输入上 3×3 那么大。办法是<b>叠很多层</b>，并且<b>隔几层把图缩小一半</b>（池化或步长 2 的卷积）。层越深，一个格子在原图上“看到”的范围（感受野）越大；缩小一次，后面每层感受野的增长速度翻倍。</p>
+<p>于是自然形成层级：浅层格子感受野小，学到的是边缘和颜色块；中层把边缘组合成纹理和零件；深层感受野覆盖大半张图，才对应到整个物体。每层之间还要夹一个非线性（通常是 ReLU），否则一叠线性层仍然只是一个线性层。</p>
+<p>→ <a href="2-receptive-field.html">② 感受野</a>：点一个深层格子，看它依赖输入上多大一块，以及 <span class="math">r<sub>l</sub> = r<sub>l−1</sub> + (k<sub>l</sub> − 1)·j<sub>l−1</sub></span> 是怎么来的。<br>
+→ <a href="3-pooling.html">③ 池化</a>：2×2 取最大值，图缩小一半，特征挪一点输出不变。</p>
+
+<h2>一条时间线</h2>
+<ul>
+  <li><b>1959–1962</b>：Hubel 和 Wiesel 记录猫视觉皮层的单个神经元，发现很多神经元只对视野中一小块区域（它的感受野）里特定朝向的线条有反应，而且有“简单细胞 → 复杂细胞”的层级。</li>
+  <li><b>1980</b>：福岛邦彦的 Neocognitron 把“局部感受 + 逐层组合 + 容忍小位移”做成了网络，已经有卷积和下采样的雏形。</li>
+  <li><b>1989</b>：LeCun 等人用反向传播训练卷积网络识别手写邮编数字。</li>
+  <li><b>1998</b>：LeNet-5 用于读支票上的手写数字。</li>
+  <li><b>2012</b>：AlexNet 在 ImageNet 图像分类比赛中大幅领先，深度学习从此流行。</li>
+</ul>
+
+<footer>《Bin 的 AI 学习笔记》第 3 章 · 交互演示 · 纯 HTML，双击即可打开</footer>
+</main>
+
+<script src="common.js"></script>
+<script>
+(function () {
+  const C = window.CNN;
+  const $ = id => document.getElementById(id);
+
+  // ---------- 参数量 ----------
+  function params() {
+    const [H, Cc] = $('imgSize').value.split(',').map(Number);
+    const n = 2 ** (+$('nOut').value); // 2..256
+    const k = +$('kSel').value;
+    $('nOutV').textContent = n;
+    const HW = H * H;
+    const rows = [
+      ['全连接', HW * Cc * HW * n + HW * n, `(${H}·${H}·${Cc}) × (${H}·${H}·${n}) + 偏置`],
+      ['只加局部性（局部连接）', HW * k * k * Cc * n + HW * n, `每个位置各有一套 ${k}·${k}·${Cc}·${n} 的权重`],
+      ['局部性 + 权重共享（卷积）', k * k * Cc * n + n, `${k}·${k}·${Cc}·${n} + ${n}，和图多大无关`]
+    ];
+    const lmax = Math.log10(rows[0][1]);
+    const bytes = b => b >= 1e12 ? (b / 1e12).toFixed(1) + ' TB' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(1) + ' KB' : b + ' B';
+    let h = '<tr><th style="width:24%">这一层是</th><th style="width:16%">参数量</th><th style="width:12%">float32 大小</th><th>怎么算的 / 对数刻度</th></tr>';
+    rows.forEach(([name, p, how]) => {
+      const pct = Math.max(1, 100 * Math.log10(p) / lmax);
+      h += `<tr><td style="text-align:left">${name}</td><td class="mono">${C.fmtBig(p)}</td><td class="mono">${bytes(4 * p)}</td>
+        <td style="text-align:left"><div class="small muted">${how}</div><div class="bar" style="width:${pct}%"></div></td></tr>`;
+    });
+    $('paramTable').innerHTML = h;
+    $('paramNote').innerHTML = `全连接比卷积多 <b>${C.fmtBig(Math.round(rows[0][1] / rows[2][1]))}</b> 倍。` +
+      `就算退一步，只让第一层有 ${n} 个隐单元（输出一个长度 ${n} 的向量），也要 ${C.fmtBig(HW * Cc * n + n)} 个参数，而且每个隐单元仍然要看整张图。`;
+  }
+  ['imgSize', 'nOut', 'kSel'].forEach(id => $(id).oninput = params);
+
+  // ---------- 打乱像素 ----------
+  const P = 10;
+  const IMG = [
+    '..........',
+    '.########.',
+    '.......##.',
+    '......##..',
+    '.....##...',
+    '....##....',
+    '...##.....',
+    '...##.....',
+    '...##.....',
+    '..........'].map(r => r.split('').map(c => c === '#' ? 1 : 0));
+  let seed = 3;
+  function drawBin(id, m, size) {
+    C.drawGrid($(id), m.length, m[0].length, size, (i, j, el) => { el.style.background = m[i][j] ? '#1f2328' : '#fff'; });
+  }
+  function perm() {
+    const g = C.rng(seed), idx = Array.from({ length: P * P }, (_, i) => i);
+    for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(g() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+    const flat = IMG.flat(), out = C.zeros(P, P);
+    idx.forEach((src, dst) => { out[Math.floor(dst / P)][dst % P] = flat[src]; });
+    drawBin('permA', IMG, 18); drawBin('permB', out, 18);
+  }
+  $('reperm').onclick = () => { seed++; perm(); };
+
+  // ---------- 平移 T ----------
+  const T = [[1, 1, 1], [0, 1, 0], [0, 1, 0]];
+  const N = 10, home = [1, 1];
+  let pos = home.slice();
+  function place(r, c) { const x = C.zeros(N, N); for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) x[r + u][c + v] = T[u][v]; return x; }
+  const Wfc = place(home[0], home[1]);
+  function tRender() {
+    const x = place(pos[0], pos[1]);
+    const fc = x.reduce((s, r, i) => s + r.reduce((a, v, j) => a + v * Wfc[i][j], 0), 0);
+    const y = C.conv2d(x, T, 1, 0);
+    let best = -1, bi = 0, bj = 0;
+    y.forEach((r, i) => r.forEach((v, j) => { if (v > best) { best = v; bi = i; bj = j; } }));
+    C.drawGrid($('tIn'), N, N, 22, (i, j, el) => { el.style.background = x[i][j] ? '#1f2328' : '#fff'; });
+    C.drawGrid($('tW'), N, N, 22, (i, j, el) => {
+      el.style.background = Wfc[i][j] ? '#cf222e' : '#fff';
+      if (x[i][j]) el.style.boxShadow = 'inset 0 0 0 2px #0969da';
+    });
+    C.drawGrid($('tConv'), 8, 8, 27, (i, j, el) => {
+      const bg = C.seqColor(y[i][j], 5); el.style.background = bg; el.style.color = C.textOn(bg);
+      el.textContent = y[i][j];
+      if (i === bi && j === bj) el.classList.add('sel');
+    });
+    $('tInfo').innerHTML =
+      `T 的左上角在 (${pos[0]}, ${pos[1]})。<br>` +
+      `全连接神经元输出 = ⟨w, x⟩ = <span class="big ${fc === 5 ? 'ok' : 'bad'}">${fc}</span>（蓝框是输入里亮的格子，只有落在红色权重上的才算数）<br>` +
+      `卷积特征图的最大值 = <span class="big ok">${best}</span>，出现在 (${bi}, ${bj})，正好是 T 的左上角。`;
+  }
+  const mv = (dr, dc) => () => { pos = [Math.max(0, Math.min(N - 3, pos[0] + dr)), Math.max(0, Math.min(N - 3, pos[1] + dc))]; tRender(); };
+  $('tl').onclick = mv(0, -1); $('tr').onclick = mv(0, 1); $('tu').onclick = mv(-1, 0); $('td').onclick = mv(1, 0);
+  $('t0').onclick = () => { pos = home.slice(); tRender(); };
+
+  params(); perm(); tRender();
+})();
+</script>
+</body>
+</html>

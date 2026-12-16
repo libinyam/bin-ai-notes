@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>③ 池化：缩小一半，顺便不在乎挪一点</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 3 章目录</a>
+  <a href="0-why-cnn.html">⓪ 为什么要 CNN</a>
+  <a href="1-convolution.html">① 卷积</a>
+  <a href="2-receptive-field.html">② 感受野</a>
+  <a href="3-pooling.html" class="cur">③ 池化</a>
+</nav>
+
+<h1>③ 池化：缩小一半，顺便不在乎挪一点</h1>
+<p class="lead">池化把特征图切成 2×2 的小窗口，每个窗口压成一个数：取最大值（max pooling）或取平均（average pooling），窗口之间不重叠（步长 2）。图的边长减半，而且它<b>没有任何参数</b>。</p>
+<p>它做了三件事：① 省计算，后面的层只处理四分之一的格子；② 步长是 2，按上一页的公式，后面每层的感受野增量翻倍；③ 特征在窗口内挪一点，输出不变。下面主要演示第 ③ 点。</p>
+
+<div class="controls">
+  <span>池化方式：</span>
+  <button data-mode="max" class="on">取最大值</button>
+  <button data-mode="avg">取平均</button>
+  <label style="margin-left:12px">输入
+    <select id="imgSel">
+      <option value="feat">一小段竖线加两个弱响应</option>
+      <option value="dot">一个亮点</option>
+      <option value="rand">随机</option>
+    </select>
+  </label>
+</div>
+<p class="small muted">把输入想成上一层卷积输出的特征图：数越大，表示这里越像某个图案。点左上角输入的格子可以在 0 和 9 之间切换；指着池化输出的格子可以看它怎么算出来。</p>
+
+<div class="row">
+  <div class="panel"><div class="cap">原输入（8×8）</div><div id="inA"></div></div>
+  <div class="panel"><div class="cap">池化后（4×4）</div><div id="outA"></div></div>
+</div>
+<div class="calc" id="calc" style="margin-top:10px">指着右边池化输出的格子，这里显示它的算式。</div>
+
+<h2>把输入挪一挪</h2>
+<div class="controls">
+  <button id="left">← 左移</button>
+  <button id="right">右移 →</button>
+  <button id="up">↑ 上移</button>
+  <button id="down">下移 ↓</button>
+  <button id="reset">复位</button>
+  <span id="offInfo" class="mono"></span>
+</div>
+<div class="row">
+  <div class="panel"><div class="cap">平移后的输入（变了的格子有红框）</div><div id="inB"></div></div>
+  <div class="panel"><div class="cap">平移后再池化（变了的格子有红框）</div><div id="outB"></div></div>
+</div>
+<div class="box" id="stats"></div>
+
+<div class="note">
+  <p><b>为什么取最大值能“不在乎挪一点”。</b>max 只问“这个窗口里有没有强响应”，不问在窗口里哪个位置。特征只要还留在同一个 2×2 窗口里，输出就一个数都不变。</p>
+  <p><b>但它不是完全的平移不变。</b>挪过窗口边界，输出也会跟着挪一格（再挪一下右移试试）。每叠一层池化，容忍的挪动范围就大一倍，所以深层特征对位置越来越不敏感，正适合“图里有没有猫”这种问题。</p>
+  <p><b>取平均</b>在窗口内挪动时同样不变（和没变），但它把强响应和周围的 0 摊在一起，一个 9 只剩 2.25，所以中间层更常用取最大值；取平均多用在网络最后（全局平均池化，把整张特征图平均成一个数）。另外，很多新网络干脆不用池化层，改用步长 2 的卷积来缩小图，作用类似，但下采样的方式是学出来的。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 3 章 · 交互演示 · 纯 HTML，双击即可打开</footer>
+</main>
+
+<script src="common.js"></script>
+<script>
+(function () {
+  const C = window.CNN;
+  const $ = id => document.getElementById(id);
+  const N = 8;
+  const IMAGES = {
+    feat: () => { const x = C.zeros(N, N); x[2][2] = 9; x[3][2] = 6; x[5][4] = 3; x[6][0] = 2; return x; },
+    dot: () => { const x = C.zeros(N, N); x[2][2] = 9; return x; },
+    rand: () => { const g = C.rng(Date.now() & 0xffff); return C.zeros(N, N).map(r => r.map(() => Math.floor(g() * 10))); }
+  };
+  let x = IMAGES.feat(), mode = 'max', di = 0, dj = 0;
+
+  function drawMap(id, m, size, maxv, changed, onCell) {
+    return C.drawGrid($(id), m.length, m[0].length, size, (i, j, el) => {
+      const v = m[i][j];
+      const bg = C.seqColor(v, maxv); el.style.background = bg; el.style.color = C.textOn(bg);
+      el.textContent = C.fmt(v, 2);
+      if (changed && changed[i][j]) el.style.outline = '2px solid var(--hot)', el.style.outlineOffset = '-2px';
+      if (onCell) onCell(i, j, el);
+    });
+  }
+  // 给 8×8 输入画出 2×2 窗口的分隔
+  function windowBorders(els) {
+    els.forEach((row, i) => row.forEach((el, j) => {
+      if (j % 2 === 1 && j < N - 1) el.style.borderRight = '2px solid #57606a';
+      if (i % 2 === 1 && i < N - 1) el.style.borderBottom = '2px solid #57606a';
+    }));
+  }
+  function diff(a, b) { return a.map((r, i) => r.map((v, j) => Math.abs(v - b[i][j]) > 1e-9)); }
+  function count(d) { return d.reduce((s, r) => s + r.filter(Boolean).length, 0); }
+
+  function render() {
+    const yA = C.pool2d(x, 2, 2, mode);
+    const xB = C.shift2d(x, di, dj), yB = C.pool2d(xB, 2, 2, mode);
+    const mx = Math.max(1, C.maxAbs(x));
+    const showCalc = (src, i, j) => {
+      const vals = [src[2 * i][2 * j], src[2 * i][2 * j + 1], src[2 * i + 1][2 * j], src[2 * i + 1][2 * j + 1]];
+      const out = mode === 'max' ? Math.max(...vals) : vals.reduce((a, c) => a + c) / 4;
+      $('calc').textContent = (mode === 'max' ? `max(${vals.join(', ')})` : `(${vals.join(' + ')}) / 4`) + ` = ${C.fmt(out, 2)}` +
+        `      ← 输入第 ${2 * i}–${2 * i + 1} 行、第 ${2 * j}–${2 * j + 1} 列这个窗口`;
+    };
+    let hl = null;
+    const inA = drawMap('inA', x, 36, mx, null, (i, j, el) => {
+      el.classList.add('clickable');
+      el.onclick = () => { x[i][j] = x[i][j] ? 0 : 9; $('imgSel').value = 'rand'; render(); };
+    });
+    windowBorders(inA);
+    drawMap('outA', yA, 52, mx, null, (i, j, el) => {
+      el.onmouseenter = () => {
+        showCalc(x, i, j);
+        if (hl) hl.forEach(e => e.classList.remove('win'));
+        hl = [inA[2 * i][2 * j], inA[2 * i][2 * j + 1], inA[2 * i + 1][2 * j], inA[2 * i + 1][2 * j + 1]];
+        hl.forEach(e => e.classList.add('win'));
+      };
+    });
+    const dIn = diff(x, xB), dOut = diff(yA, yB);
+    windowBorders(drawMap('inB', xB, 36, mx, dIn));
+    drawMap('outB', yB, 52, mx, dOut);
+
+    const nIn = count(dIn), nOut = count(dOut);
+    $('offInfo').textContent = `当前平移：向下 ${di} 格、向右 ${dj} 格`;
+    if (di === 0 && dj === 0) $('stats').innerHTML = '点上面的按钮把输入挪一格，比较池化前后各有多少格子变了。';
+    else $('stats').innerHTML =
+      `输入 64 格里有 <b>${nIn}</b> 格变了（${Math.round(100 * nIn / 64)}%）；池化输出 16 格里有 <b>${nOut}</b> 格变了（${Math.round(100 * nOut / 16)}%）。` +
+      (nOut === 0 ? ' <span class="ok">池化输出完全没变。</span>特征还在原来的 2×2 窗口里。' :
+        ' 有特征跨过了 2×2 窗口的边界，输出也跟着动了。');
+  }
+
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(o => o.classList.toggle('on', o === b));
+    render();
+  });
+  $('imgSel').onchange = e => { x = IMAGES[e.target.value](); di = dj = 0; render(); };
+  $('left').onclick = () => { dj--; render(); };
+  $('right').onclick = () => { dj++; render(); };
+  $('up').onclick = () => { di--; render(); };
+  $('down').onclick = () => { di++; render(); };
+  $('reset').onclick = () => { di = dj = 0; render(); };
+  render();
+})();
+</script>
+</body>
+</html>
