@@ -1,6 +1,6 @@
 # 第 3 章 卷积神经网络：把“图像的常识”写进网络结构
 
-> 交互演示：[`interactive/03-cnn/`](../../interactive/03-cnn/index.html)（下载或克隆仓库后，双击 `index.html` 在浏览器打开）
+> 交互演示（在线）：<https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/>（离线时下载仓库，双击 `interactive/03-cnn/index.html`）
 > 配套代码：[`code/03-cnn/cnn_numpy.py`](../../code/03-cnn/cnn_numpy.py)
 
 ## 3.1 问题：全连接网络处理图像的两个毛病
@@ -11,7 +11,7 @@
 
 **不懂空间结构。** 把所有训练图的像素按同一种方式打乱，再把 $W$ 的列同样打乱，$Wx$ 不变。所以全连接层的结构里没有“相邻像素关系更紧”这条信息。另外，一个在左上角学会认 T 形的神经元，T 挪到右下角它就认不出了，每个位置都得单独学一份。
 
-👉 演示：[⓪ 为什么要 CNN](../../interactive/03-cnn/0-why-cnn.html)
+👉 演示：[⓪ 为什么要 CNN](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/0-why-cnn.html)
 
 ## 3.2 解决：两条先验 → 两个结构 → 卷积
 
@@ -30,7 +30,7 @@ $$
 
 输出边长：$\lfloor (n + 2p - k)/s \rfloor + 1$。
 
-👉 演示：[① 卷积](../../interactive/03-cnn/1-convolution.html)——逐步看窗口滑动和乘加；一维里切换“全连接 / 局部 / 卷积”，看参数从 48 到 18 到 3，并验证只有卷积是平移等变的。
+👉 演示：[① 卷积](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/1-convolution.html)——逐步看窗口滑动和乘加；一维里切换“全连接 / 局部 / 卷积”，看参数从 48 到 18 到 3，并验证只有卷积是平移等变的。
 
 ## 3.3 新问题：只看 3×3，怎么认出整只猫
 
@@ -42,13 +42,13 @@ $$
 
 $j_l$ 是前 $l$ 层步长之积。步长全为 1 时感受野线性增长；中间插入步长 2 的层，后面每层的增量翻倍。浅层感受野小，对边缘、颜色有反应；深层感受野大，才对应零件和整个物体。层之间要有非线性（如 ReLU），否则叠起来还是一个线性层。
 
-👉 演示：[② 感受野](../../interactive/03-cnn/2-receptive-field.html)
+👉 演示：[② 感受野](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/2-receptive-field.html)
 
 ## 3.4 池化
 
 $2\times2$、步长 2，每个窗口取最大值或平均值。没有参数；图缩小一半，省计算，也让后面的感受野长得更快；特征在同一个窗口里挪动时输出不变，跨过窗口边界才会变，所以它只提供“局部的”平移不变。很多新网络用步长 2 的卷积代替池化。
 
-👉 演示：[③ 池化](../../interactive/03-cnn/3-pooling.html)
+👉 演示：[③ 池化](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/3-pooling.html)
 
 ## 3.5 一条时间线
 
