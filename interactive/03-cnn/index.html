@@ -9,7 +9,7 @@
 <body>
 <main>
 <h1>第 3 章 · 卷积神经网络：交互演示</h1>
-<p class="lead">四页按一条线读：先看全连接处理图像有什么毛病，再看卷积怎么解决，最后看叠层和池化怎么让网络看到整张图。每页都能点、能拖、能改数。</p>
+<p class="lead">五页按一条线读：先看全连接处理图像有什么毛病，再看卷积怎么解决，然后看叠层和池化怎么让网络看到整张图，最后把它们装成一个能认手写数字的完整网络。每页都能点、能拖、能改数。</p>
 <table class="t" style="width:100%">
   <tr><th style="width:26%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
   <tr><td style="text-align:left"><a href="0-why-cnn.html">⓪ 为什么要 CNN</a></td>
@@ -24,8 +24,11 @@
   <tr><td style="text-align:left"><a href="3-pooling.html">③ 池化</a></td>
       <td style="text-align:left">池化做什么、为什么没有参数、为什么对小位移不敏感（以及它不完全不变）。</td>
       <td style="text-align:left">切换取最大值/取平均；把输入上下左右挪动，数一数输入和输出各变了多少格。</td></tr>
+  <tr><td style="text-align:left"><a href="4-full-network.html">④ 一张图走完整个网络</a></td>
+      <td style="text-align:left">把零件装成一个真正训练过的小 LeNet：卷积 → ReLU → 池化 → 卷积 → ReLU → 池化 → 展平 → 全连接 → softmax，以及它是怎么训练出来的。</td>
+      <td style="text-align:left">自己手写一个数字，看每一层的特征图和最后的概率；看训练时损失怎么下降。</td></tr>
 </table>
-<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，双击就能在浏览器里打开。数值和 <code>code/03-cnn/cnn_numpy.py</code> 里的 numpy 实现逐格对过。</p>
+<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，双击就能在浏览器里打开。数值和 <code>code/03-cnn/</code> 里的 numpy 实现逐格对过；第 ④ 页的网络就是 <code>lenet_numpy.py</code> 训练出来的。</p>
 <footer>《Bin 的 AI 学习笔记》第 3 章 · <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/03-cnn">本章正文</a></footer>
 </main>
 </body>

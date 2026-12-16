@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>④ 一张图走完整个网络</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .maps { display: flex; flex-wrap: wrap; gap: 8px; }
+  .maps figure { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+  canvas.px { image-rendering: pixelated; border: 1px solid var(--line); display: block; }
+  #pad { border: 1px solid var(--line); border-radius: 8px; touch-action: none; cursor: crosshair; background: #fff; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin: 10px 0; }
+  .flow span.st { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; background: var(--soft); }
+  .flow span.ar { color: var(--muted); }
+  .probs { display: grid; grid-template-columns: 24px 1fr 56px; gap: 4px 8px; align-items: center; font-size: 13px; max-width: 460px; }
+  .probs .bar { height: 14px; }
+  .stage { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 6px; }
+  .stage h3 { margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 3 章目录</a>
+  <a href="0-why-cnn.html">⓪ 为什么要 CNN</a>
+  <a href="1-convolution.html">① 卷积</a>
+  <a href="2-receptive-field.html">② 感受野</a>
+  <a href="3-pooling.html">③ 池化</a>
+  <a href="4-full-network.html" class="cur">④ 走完整个网络</a>
+</nav>
+
+<h1>④ 一张图走完整个网络</h1>
+<p class="lead">前几页把零件一个个拆开看了。这一页把它们装成一个真正训练过的小网络：写一个数字，看它经过每一层变成什么样，最后网络怎么给出“这是几”。</p>
+<p>这个网络是用 <code>code/03-cnn/lenet_numpy.py</code> 只靠 numpy 从零训练的：在 MNIST 的 6 万张手写数字上训练 3 轮，一共 <b>5994</b> 个参数，在 1 万张没见过的测试图上准确率 <b id="acc"></b>。网页里的计算和 Python 版逐位一致。</p>
+
+<div class="flow">
+  <span class="st">输入 1×28×28</span><span class="ar">→ 卷积 5×5 ×8 + ReLU →</span>
+  <span class="st">8×24×24</span><span class="ar">→ 最大池化 →</span>
+  <span class="st">8×12×12</span><span class="ar">→ 卷积 5×5 ×16 + ReLU →</span>
+  <span class="st">16×8×8</span><span class="ar">→ 最大池化 →</span>
+  <span class="st">16×4×4</span><span class="ar">→ 展平 →</span>
+  <span class="st">256</span><span class="ar">→ 全连接 →</span>
+  <span class="st">10 个分数</span><span class="ar">→ softmax →</span>
+  <span class="st">10 个概率</span>
+</div>
+
+<h2>1. 写一个数字</h2>
+<div class="row">
+  <div class="panel">
+    <div class="cap">用鼠标或手指在这里写（0–9）</div>
+    <canvas id="pad" width="280" height="280"></canvas>
+    <div class="controls"><button id="clear">清空</button></div>
+  </div>
+  <div class="panel">
+    <div class="cap">送进网络的 28×28（自动缩放、居中，和 MNIST 的处理方式一样）</div>
+    <canvas id="inPrev" class="px" width="28" height="28" style="width:168px;height:168px"></canvas>
+    <div class="cap" style="margin-top:8px">或者用一张测试集里的图：</div>
+    <div class="controls" id="samples"></div>
+  </div>
+  <div class="panel">
+    <div class="cap">网络的判断</div>
+    <div class="big" id="pred" style="font-size:40px;line-height:1.2"></div>
+    <div class="probs" id="probs"></div>
+  </div>
+</div>
+
+<h2>2. 每一层看到了什么</h2>
+<p class="small muted">颜色越深数越大。卷积核用红蓝色：红是正权重、蓝是负权重。</p>
+
+<div class="stage">
+  <h3>第 1 层卷积 + ReLU：8 个 5×5 的核 → 8 张 24×24 的特征图</h3>
+  <p class="small">每个核在 28×28 的输入上滑一遍（28 − 5 + 1 = 24），得到一张特征图，再把负数截成 0（ReLU）。参数 8×(1×5×5) + 8 = 208 个。看核的红蓝分布，常能找到“一边负、一边正”的样子，它们在某个方向的笔画边缘上亮。这一层每个格子只看原图 5×5 的小块，所以只能认出笔画的边缘和方向。</p>
+  <div class="maps" id="k1"></div>
+  <div class="maps" id="m1" style="margin-top:8px"></div>
+</div>
+
+<div class="stage">
+  <h3>第 1 次最大池化：8×24×24 → 8×12×12</h3>
+  <p class="small">每个 2×2 窗口只留最大值。图小了一半，笔画的位置变“粗糙”了，但哪里有边缘这个信息还在。没有参数。</p>
+  <div class="maps" id="m2"></div>
+</div>
+
+<div class="stage">
+  <h3>第 2 层卷积 + ReLU：16 个 8×5×5 的核 → 16 张 8×8 的特征图</h3>
+  <p class="small">这一层的每个核同时看上一层全部 8 张图的 5×5 小块（所以核是 8×5×5 的立方体），把“哪些方向的边缘以什么方式凑在一起”组合起来，比如拐角、圈、交叉。参数 16×(8×5×5) + 16 = 3216 个。这一层每个格子的感受野是原图上 14×14 的一块（第 1 层卷积是 5，池化后 5 + 1 = 6，再卷积 6 + (5−1)×2 = 14），已经能覆盖数字的一大半。</p>
+  <div class="maps" id="m3"></div>
+</div>
+
+<div class="stage">
+  <h3>第 2 次最大池化 → 16×4×4 → 展平成 256 个数</h3>
+  <p class="small">再缩一半，每张图只剩 4×4。把 16 张 4×4 的图按顺序排成一长条，就是 256 个数。到这里，每个数的感受野是原图上 16×16 的一块，回答的是“图里的某一大片区域有没有某种笔画组合”。</p>
+  <div class="maps" id="m4"></div>
+  <canvas id="flat" class="px" width="256" height="1" style="width:100%;max-width:768px;height:22px;margin-top:8px"></canvas>
+</div>
+
+<div class="stage">
+  <h3>全连接 + softmax：256 → 10 个分数 → 10 个概率</h3>
+  <p class="small">每个数字 k 有一组 256 个权重，分数 z<sub>k</sub> = Σ w<sub>m,k</sub>·f<sub>m</sub> + b<sub>k</sub>，就是在问“这 256 个特征有多像数字 k”。参数 256×10 + 10 = 2570 个。最后 softmax 把分数变成加起来为 1 的概率：p<sub>k</sub> = e<sup>z<sub>k</sub></sup> / Σ<sub>j</sub> e<sup>z<sub>j</sub></sup>。</p>
+  <div class="probs" id="logits"></div>
+</div>
+
+<h2>3. 这些权重是怎么学出来的</h2>
+<p>一开始所有核都是随机数。训练时每次拿 64 张图：</p>
+<ol>
+  <li><b>前向：</b>就是上面这一串，算出每张图的 10 个概率 p。</li>
+  <li><b>损失：</b>交叉熵 L = −log p<sub>正确答案</sub>。网络给正确答案的概率越接近 1，损失越接近 0。</li>
+  <li><b>反向：</b>从后往前逐层算梯度（第 2 章的 VJP）。softmax 加交叉熵的梯度特别简单：∂L/∂z = p − onehot(正确答案)。最大池化只把梯度传回窗口里取到最大值的那一格；ReLU 只让输入大于 0 的地方传过去；<b>卷积层的梯度还是卷积</b>：∂L/∂w 是输入和 ∂L/∂y 做互相关，∂L/∂x 是把 ∂L/∂y 四周补零后和“旋转 180° 的核”做互相关。</li>
+  <li><b>更新：</b>每个参数沿负梯度方向走一小步（带动量的随机梯度下降，步长 0.05）。</li>
+</ol>
+<p>下面是训练时损失的变化（每 100 步取一次平均）：</p>
+<div id="curve"></div>
+<p class="small muted">详细推导见本章正文第 3.8 节；代码里的 <code>grad_check()</code> 用有限差分核对过每一层的梯度。</p>
+
+<footer>《Bin 的 AI 学习笔记》第 3 章 · 交互演示 · 纯 HTML，双击即可打开</footer>
+</main>
+
+<script src="common.js"></script>
+<script src="lenet_weights.js"></script>
+<script>
+(function () {
+  const C = window.CNN, L = window.LENET, $ = id => document.getElementById(id);
+  $('acc').textContent = (L.test_acc * 100).toFixed(2) + '%';
+
+  // 画一张热力图到 canvas（seq：0→白，大→深；div：红蓝）
+  function heat(m, scale, mode, label, maxv) {
+    const h = m.length, w = m[0].length;
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.className = 'px';
+    cv.style.width = w * scale + 'px'; cv.style.height = h * scale + 'px';
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(w, h);
+    let mx = maxv; if (mx === undefined) { mx = 0; m.forEach(r => r.forEach(v => mx = Math.max(mx, Math.abs(v)))); }
+    for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
+      const col = (mode === 'div' ? C.divColor(m[i][j], mx || 1) : C.seqColor(m[i][j], mx || 1)).match(/\d+/g).map(Number);
+      const o = 4 * (i * w + j); img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    const fig = document.createElement('figure'); fig.appendChild(cv);
+    if (label) { const c = document.createElement('figcaption'); c.textContent = label; fig.appendChild(c); }
+    return fig;
+  }
+  function fill(id, figs) { const el = $(id); el.innerHTML = ''; figs.forEach(f => el.appendChild(f)); }
+  const layerMax = maps => { let m = 0; maps.forEach(a => a.forEach(r => r.forEach(v => m = Math.max(m, v)))); return m; };
+
+  // 第一层的核只画一次
+  fill('k1', L.conv1.W.map((k, i) => heat(k[0], 10, 'div', '核 ' + (i + 1))));
+
+  function bars(id, vals, fmt, scaleMax, hi) {
+    const el = $(id); el.innerHTML = '';
+    vals.forEach((v, k) => {
+      const a = document.createElement('div'); a.textContent = k; a.style.fontWeight = k === hi ? '700' : '400';
+      const b = document.createElement('div'); const bar = document.createElement('div'); bar.className = 'bar';
+      bar.style.width = Math.max(0, 100 * v / scaleMax) + '%'; bar.style.background = k === hi ? 'var(--hot)' : 'var(--accent)';
+      if (v < 0) { bar.style.width = '0'; }
+      b.appendChild(bar);
+      const c = document.createElement('div'); c.className = 'mono'; c.textContent = fmt(v);
+      el.append(a, b, c);
+    });
+  }
+
+  function run(img) {
+    const empty = img.every(r => r.every(v => v === 0));
+    // 输入预览
+    const ctx = $('inPrev').getContext('2d'), id = ctx.createImageData(28, 28);
+    for (let i = 0; i < 28; i++) for (let j = 0; j < 28; j++) {
+      const g = Math.round(255 * (1 - img[i][j])), o = 4 * (i * 28 + j);
+      id.data[o] = id.data[o + 1] = id.data[o + 2] = g; id.data[o + 3] = 255;
+    }
+    ctx.putImageData(id, 0, 0);
+    const r = C.lenetForward(L, img);
+    const mx1 = layerMax(r.r1), mx3 = layerMax(r.r2);
+    fill('m1', r.r1.map((m, i) => heat(m, 3, 'seq', '图 ' + (i + 1), mx1)));
+    fill('m2', r.p1.map((m, i) => heat(m, 6, 'seq', '图 ' + (i + 1), mx1)));
+    fill('m3', r.r2.map((m, i) => heat(m, 8, 'seq', '图 ' + (i + 1), mx3)));
+    fill('m4', r.p2.map((m, i) => heat(m, 14, 'seq', '图 ' + (i + 1), mx3)));
+    // 展平条
+    const fctx = $('flat').getContext('2d'), fd = fctx.createImageData(256, 1);
+    r.flat.forEach((v, k) => { const col = C.seqColor(v, mx3 || 1).match(/\d+/g).map(Number); fd.data.set([col[0], col[1], col[2], 255], 4 * k); });
+    fctx.putImageData(fd, 0, 0);
+    const best = r.probs.indexOf(Math.max(...r.probs));
+    const zmax = Math.max(...r.logits.map(Math.abs));
+    bars('logits', r.logits, v => v.toFixed(2), zmax, best);
+    bars('probs', r.probs, v => (v * 100).toFixed(1) + '%', 1, best);
+    $('pred').innerHTML = empty ? '<span class="muted" style="font-size:16px">先写一个数字</span>'
+      : `${best} <span class="muted" style="font-size:15px">（概率 ${(r.probs[best] * 100).toFixed(1)}%）</span>`;
+  }
+
+  // ---- 手写板 ----
+  const pad = $('pad'), pctx = pad.getContext('2d');
+  function clearPad() { pctx.fillStyle = '#fff'; pctx.fillRect(0, 0, 280, 280); }
+  clearPad();
+  pctx.lineCap = pctx.lineJoin = 'round'; pctx.lineWidth = 22; pctx.strokeStyle = '#000';
+  let drawing = false, last = null, pending = false;
+  const pos = e => { const b = pad.getBoundingClientRect(); return [(e.clientX - b.left) * 280 / b.width, (e.clientY - b.top) * 280 / b.height]; };
+  pad.addEventListener('pointerdown', e => { drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId); stroke(last); });
+  pad.addEventListener('pointermove', e => { if (drawing) stroke(pos(e)); });
+  ['pointerup', 'pointercancel'].forEach(t => pad.addEventListener(t, () => { drawing = false; schedule(); }));
+  function stroke(p) {
+    pctx.beginPath(); pctx.moveTo(last[0], last[1]); pctx.lineTo(p[0] + 0.01, p[1]); pctx.stroke(); last = p; schedule();
+  }
+  function schedule() { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; run(padToMnist()); }); }
+
+  // 和 MNIST 一样的预处理：把笔迹缩放到 20×20 以内，再按质心放到 28×28 的中心
+  function padToMnist() {
+    const d = pctx.getImageData(0, 0, 280, 280).data;
+    let x0 = 280, y0 = 280, x1 = -1, y1 = -1;
+    for (let y = 0; y < 280; y++) for (let x = 0; x < 280; x++) if (d[4 * (y * 280 + x)] < 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const out = C.zeros(28, 28);
+    if (x1 < 0) return out;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, s = 20 / Math.max(w, h);
+    const tw = Math.max(1, Math.round(w * s)), th = Math.max(1, Math.round(h * s));
+    const tmp = document.createElement('canvas'); tmp.width = tw; tmp.height = th;
+    const tctx = tmp.getContext('2d'); tctx.imageSmoothingEnabled = true; tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(pad, x0, y0, w, h, 0, 0, tw, th);
+    const td = tctx.getImageData(0, 0, tw, th).data, small = [];
+    let m = 0, cx = 0, cy = 0;
+    for (let i = 0; i < th; i++) { small.push([]); for (let j = 0; j < tw; j++) { const v = 1 - td[4 * (i * tw + j)] / 255; small[i].push(v); m += v; cx += v * j; cy += v * i; } }
+    if (m === 0) return out;
+    const oi = Math.round(14 - cy / m - 0.5), oj = Math.round(14 - cx / m - 0.5);
+    for (let i = 0; i < th; i++) for (let j = 0; j < tw; j++) {
+      const a = i + oi, b = j + oj;
+      if (a >= 0 && a < 28 && b >= 0 && b < 28) out[a][b] = small[i][j];
+    }
+    return out;
+  }
+  $('clear').onclick = () => { clearPad(); run(C.zeros(28, 28)); };
+
+  // ---- 测试集样例 ----
+  function sampleImg(s) { const img = []; for (let i = 0; i < 28; i++) img.push(s.pixels.slice(i * 28, i * 28 + 28).map(v => v / 255)); return img; }
+  L.samples.forEach(s => {
+    const b = document.createElement('button'); b.textContent = s.label;
+    b.onclick = () => { clearPad(); run(sampleImg(s)); };
+    $('samples').appendChild(b);
+  });
+
+  // ---- 损失曲线 ----
+  (function curve() {
+    const pts = L.curve, W = 640, H = 220, P = 40;
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    const per = 938; // 60000 / 64 ≈ 938 步一轮
+    const xmax = Math.ceil(Math.max(...xs) / per) * per, ymax = Math.max(...ys) * 1.05;
+    const X = x => P + (W - P - 10) * x / xmax, Y = y => H - 28 - (H - 28 - 10) * y / ymax;
+    let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;font-size:12px">`;
+    s += `<line x1="${P}" y1="${H - 28}" x2="${W - 10}" y2="${H - 28}" stroke="#d1d9e0"/><line x1="${P}" y1="10" x2="${P}" y2="${H - 28}" stroke="#d1d9e0"/>`;
+    for (let k = 0; k <= 4; k++) { const v = ymax * k / 4; s += `<text x="${P - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#59636e">${v.toFixed(2)}</text>`; }
+    for (let e = 1; e * per <= xmax; e++) s += `<line x1="${X(e * per)}" y1="10" x2="${X(e * per)}" y2="${H - 28}" stroke="#eef1f4"/><text x="${X(e * per)}" y="${H - 10}" text-anchor="middle" fill="#59636e">第 ${e} 轮结束</text>`;
+    s += `<polyline fill="none" stroke="#0969da" stroke-width="2" points="${pts.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>`;
+    s += `<text x="${P + 6}" y="22" fill="#1f2328">交叉熵损失</text></svg>`;
+    $('curve').innerHTML = s;
+  })();
+
+  run(sampleImg(L.samples[3]));
+})();
+</script>
+</body>
+</html>

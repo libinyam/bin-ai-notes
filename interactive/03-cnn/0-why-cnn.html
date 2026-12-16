@@ -14,6 +14,7 @@
   <a href="1-convolution.html">① 卷积</a>
   <a href="2-receptive-field.html">② 感受野</a>
   <a href="3-pooling.html">③ 池化</a>
+  <a href="4-full-network.html">④ 走完整个网络</a>
 </nav>
 
 <h1>⓪ 为什么要 CNN</h1>
@@ -27,9 +28,10 @@
       <option value="28,1">28×28 灰度（手写数字那么大）</option>
       <option value="32,3">32×32 彩色</option>
       <option value="224,3" selected>224×224 彩色（常见的分类网络输入）</option>
+      <option value="1000,1">1000×1000 灰度（一百万像素）</option>
     </select>
   </label>
-  <label>输出通道数 n <input type="range" id="nOut" min="1" max="8" value="6"> <span id="nOutV" class="mono"></span></label>
+  <label>输出通道数 n <input type="range" id="nOut" min="0" max="8" value="6"> <span id="nOutV" class="mono"></span></label>
   <label>核大小 k <select id="kSel"><option>3</option><option>5</option></select></label>
 </div>
 <table class="t" id="paramTable" style="width:100%"></table>
@@ -39,6 +41,7 @@
 <h2>毛病二：不懂空间结构</h2>
 <h3>它不知道哪两个像素相邻</h3>
 <p>下面左边是一张图，右边是把像素按一个固定的方式打乱后的样子。对全连接层来说，这两种数据一样好学：把所有训练图都这样打乱，再把 W 的列按同样方式打乱，<span class="math">Wx</span> 一个数都不变。换句话说，“相邻像素关系更紧”这条图像最重要的信息，全连接层的结构里完全没有，只能靠海量数据自己去发现。</p>
+<p class="small">用矩阵说更干脆：打乱像素就是乘一个置换矩阵 <span class="math">P</span>，输入变成 <span class="math">Px</span>。只要把权重换成 <span class="math">WP<sup>T</sup></span>，就有 <span class="math">(WP<sup>T</sup>)(Px) = W(P<sup>T</sup>P)x = Wx</span>（因为 <span class="math">P<sup>T</sup>P = I</span>）。全连接层的 W 是任意矩阵，<span class="math">WP<sup>T</sup></span> 和 W 一样“合法”，所以它对像素的排列顺序没有任何偏好。卷积层的 W 有带状、Toeplitz 的结构，<span class="math">WP<sup>T</sup></span> 一般就不再有这种结构了，所以把像素打乱，CNN 就学不好了。这正说明 CNN 用上了“相邻”这个信息。</p>
 <div class="row">
   <div class="panel"><div class="cap">原图</div><div id="permA"></div></div>
   <div class="panel"><div class="cap">按固定方式打乱像素</div><div id="permB"></div></div>
@@ -46,7 +49,7 @@
 </div>
 
 <h3>图案挪个位置，就得重新学</h3>
-<p>设想全连接网络里有一个神经元，训练时学会了认左上角的“T”形，它的权重（中间那张图）就长成左上角一个 T。现在把输入里的 T 挪到别处，它的输出就掉下去了，因为别的位置上它的权重是 0。要在每个位置都认出 T，就得在每个位置各学一份权重，而且要求训练数据里 T 在每个位置都出现过。</p>
+<p>全连接层的一个神经元，权重和整张图一样大，可以把它看成一张“整图大小的模板”，它的输出就是模板和输入逐格相乘再相加。设想全连接网络里有一个神经元，训练时学会了认左上角的“T”形，它的权重（中间那张图）就长成左上角一个 T。现在把输入里的 T 挪到别处，它的输出就掉下去了，因为别的位置上它的权重是 0。要在每个位置都认出 T，就得在每个位置各学一份权重，而且要求训练数据里 T 在每个位置都出现过。</p>
 <p>右边是用<b>同一个 3×3 的 T 形核</b>在整张图上滑一遍得到的特征图（这就是卷积）。T 挪到哪，特征图上的峰就跟到哪，峰值始终是 5。</p>
 <div class="controls">
   <span>移动输入里的 T：</span>
@@ -97,7 +100,7 @@
   // ---------- 参数量 ----------
   function params() {
     const [H, Cc] = $('imgSize').value.split(',').map(Number);
-    const n = 2 ** (+$('nOut').value); // 2..256
+    const n = 2 ** (+$('nOut').value); // 1..256
     const k = +$('kSel').value;
     $('nOutV').textContent = n;
     const HW = H * H;

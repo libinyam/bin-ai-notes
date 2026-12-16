@@ -14,6 +14,7 @@
   <a href="1-convolution.html" class="cur">① 卷积</a>
   <a href="2-receptive-field.html">② 感受野</a>
   <a href="3-pooling.html">③ 池化</a>
+  <a href="4-full-network.html">④ 走完整个网络</a>
 </nav>
 
 <h1>① 卷积：一组权重在图上滑动</h1>
@@ -72,9 +73,21 @@
 <p id="sizeInfo" class="small"></p>
 
 <div class="note" id="kernelNote"></div>
+<div class="box small">
+  <b>真实网络里的卷积层多了两个维度。</b>输入通常有多个通道（彩色图是 R、G、B 三个；中间层是上一层的几十张特征图），所以一个核其实是 k×k×C<sub>in</sub> 的小立方体，它在每个位置把所有通道的 k×k 小块一起乘加，得到一个数。一层又有 C<sub>out</sub> 个这样的核，每个核产生一张输出图。所以一层卷积的参数是 <b>k×k×C<sub>in</sub>×C<sub>out</sub></b>（再加 C<sub>out</sub> 个偏置），和图多大无关。打个比方：核大小 k 是放大镜有多大，C<sub>out</sub> 是你准备了几种不同的放大镜，每种专找一种局部图案。
+</div>
 
-<h2>一维：卷积层就是被约束的 y = Wx</h2>
-<p>把输入摊平成向量，任何一层线性层都写成 <span class="math">y = Wx</span>。卷积并没有跳出这个框架，只是对 <span class="math">W</span> 加了两条约束。下面用一维看最清楚：输入 8 个数，核长 3，输出 6 个数，所以 <span class="math">W</span> 是 6×8 的矩阵。</p>
+<h2>一维：卷积就是乘一个特别的矩阵</h2>
+<p>先说结论：<b>卷积层就是乘一个矩阵 <span class="math">y = Wx</span>，只不过这个矩阵长得很特别。</b>二维的图不好画矩阵，所以用一维看。</p>
+<p>输入 <span class="math">x</span> 是 8 个数 [0, 0, 1, 1, 1, 0, 0, 0]（中间一段“亮”），核是 3 个数 <span class="math">w</span> = [−1, 0, 1]。核在 x 上滑：第 i 个输出看 x 的第 i、i+1、i+2 个数，</p>
+<p class="math" style="font-size:17px;text-align:center">y<sub>i</sub> = −1·x<sub>i</sub> + 0·x<sub>i+1</sub> + 1·x<sub>i+2</sub> = x<sub>i+2</sub> − x<sub>i</sub></p>
+<p>也就是“<b>右边减左边</b>”。滑 6 次得到 6 个输出，所以写成矩阵就是 6×8 的 W。下面默认显示的就是它：</p>
+<ul>
+  <li>每一行只有 3 个非零数 −1、0、1，其余全是 0。这是<b>局部性</b>：每个输出只看相邻的 3 个输入。</li>
+  <li>下一行是上一行整体<b>右移一格</b>。这是<b>权重共享</b>：每个位置用的是同一组 (−1, 0, 1)。这样沿每条对角线的数都一样，这种矩阵叫 <b>Toeplitz 矩阵</b>。</li>
+  <li>算出来 y = [1, 1, 0, −1, −1, 0]：x 从 0 跳到 1 的地方 y 是 +1，从 1 掉回 0 的地方 y 是 −1，平的地方 y 是 0。所以 [−1, 0, 1] 是一个<b>边缘探测器</b>，第 ① 页二维的“竖直边缘核”就是把它竖着叠了三行。（跳变处有两个 1，是因为窗口宽 3，有两个窗口都跨过了这个跳变。）</li>
+</ul>
+<p>点下面三个按钮可以对比：一般的全连接层，W 的 48 个格子全是独立参数；只加局部性，剩下带状的 18 个；再加权重共享，只剩 3 个。</p>
 <div class="controls">
   <span>W 的样子：</span>
   <button data-mode="fc">全连接</button>
@@ -86,6 +99,7 @@
   <input type="number" step="0.5" value="-1" data-k="0" style="width:64px">
   <input type="number" step="0.5" value="0" data-k="1" style="width:64px">
   <input type="number" step="0.5" value="1" data-k="2" style="width:64px">
+  <label><input type="checkbox" id="pad1d"> 两边各补一个 0（输出 8 个）</label>
   <button id="shiftX">把 x 向右平移一格</button>
   <button id="resetX">恢复 x</button>
 </div>
@@ -98,8 +112,8 @@
 <p id="paramInfo"></p>
 <p id="equiInfo"></p>
 <div class="note">
-  <p><b>两条约束各干了什么。</b>局部性让每一行只有一小段带状非零（第 i 个输出只看 x 的第 i 到 i+2 个数）；权重共享让每一行都用同一组 (w₀, w₁, w₂)，于是 W 沿对角线是常数，这种矩阵叫 Toeplitz 矩阵。参数从 48 个降到 18 个，再降到 3 个。</p>
-  <p><b>为什么叫“卷积”。</b>一个线性算子如果和平移可交换（先平移再算 = 先算再平移），它就一定是卷积，这一点在一维里就是“Toeplitz ⇔ 平移等变”。点上面的“平移”按钮可以验证：只有卷积模式下，y 也整体右移一格。</p>
+  <p><b>它是三对角矩阵吗？</b>默认这个 6×8 的 W 严格说不是：三对角矩阵得是方阵，非零数在主对角线和紧挨着它的上下两条对角线上；而这里的 W 不是方阵，非零数在主对角线和它<b>右边</b>的两条对角线上。准确的叫法是<b>带状 Toeplitz 矩阵</b>。勾上“两边各补一个 0”，输出变成 8 个，W 变成 8×8，非零数正好落在主对角线和上下两条对角线上，这时它就是三对角矩阵了。核更长（比如 5）时就是更宽的带状矩阵。</p>
+  <p><b>为什么叫“卷积”。</b>一个线性算子如果和平移可交换（先平移再算 = 先算再平移），它就一定是卷积，在一维里就是“Toeplitz ⇔ 平移等变”。点“平移”按钮可以验证：只有卷积模式下，y 也整体右移一格。</p>
   <p><b>二维时</b> W 是“分块 Toeplitz、每块又是 Toeplitz”的矩阵，道理一样。<b>小细节：</b>数学上的卷积要把核翻转，框架里算的其实是互相关（不翻转）。但 w 是学出来的，翻不翻只差一个重新命名，所以大家照样叫卷积。</p>
 </div>
 
@@ -242,13 +256,13 @@
 
   // ---------- 一维 ----------
   const N1 = 8, X0 = [0, 0, 1, 1, 1, 0, 0, 0];
-  let x1 = X0.slice(), shifted = false, mode = 'conv', w1 = [-1, 0, 1], hoverRow = -1;
+  let x1 = X0.slice(), shifted = false, mode = 'conv', w1 = [-1, 0, 1], hoverRow = -1, pad1 = 0;
   const PCOL = ['var(--w1)', 'var(--w2)', 'var(--w3)'];
 
   function render1d() {
     const g = C.rng(7);
     const rand = () => Math.round((g() * 2 - 1) * 10) / 10;
-    const { W, pid, params } = C.linearMap1d(N1, w1, mode, rand);
+    const { W, pid, params } = C.linearMap1d(N1, w1, mode, rand, pad1);
     const y = C.matvec(W, x1);
     const y0 = C.matvec(W, X0);
     const m = Math.max(1, ...y.map(Math.abs), ...y0.map(Math.abs));
@@ -269,7 +283,7 @@
     C.drawGrid($('xgrid'), N1, 1, 34, (i, j, el) => {
       el.textContent = x1[i];
       el.style.background = x1[i] ? '#57606a' : '#fff'; el.style.color = x1[i] ? '#fff' : '#1f2328';
-      if (hoverRow >= 0 && (mode === 'fc' || (i >= hoverRow && i < hoverRow + 3))) el.classList.add('win');
+      if (hoverRow >= 0 && (mode === 'fc' || (i >= hoverRow - pad1 && i < hoverRow - pad1 + 3))) el.classList.add('win');
     });
     const drawY = (id, vec) => C.drawGrid($(id), vec.length, 1, 40, (i, j, el) => {
       const bg = C.divColor(vec[i], m); el.style.background = bg; el.style.color = C.textOn(bg);
@@ -280,10 +294,11 @@
     $('y0grid').parentElement.style.display = shifted ? '' : 'none';
 
     const names = { fc: '全连接', local: '只加局部性（又叫局部连接层）', conv: '卷积' };
-    $('paramInfo').innerHTML = `<b>${names[mode]}</b>：W 里一共 <span class="big">${params}</span> 个可学参数` +
+    $('paramInfo').innerHTML = `<b>${names[mode]}</b>：W 是 ${W.length}×${N1}，一共 <span class="big">${params}</span> 个可学参数` +
       (mode === 'conv' ? '（三种颜色就是 w₀、w₁、w₂，每一行重复使用）' :
        mode === 'local' ? '（每一行的 3 个数各不相同）' : '（每个格子都是独立参数）') + '。';
-    $('w1dBox').querySelectorAll('input').forEach(inp => inp.disabled = mode !== 'conv');
+    $('w1dBox').querySelectorAll('input[type=number]').forEach(inp => inp.disabled = mode !== 'conv');
+    if (mode !== 'conv') { pad1 = 0; $('pad1d').checked = false; }
 
     if (shifted) {
       const ok = y.slice(1).every((v, i) => Math.abs(v - y0[i]) < 1e-9);
@@ -298,9 +313,10 @@
     document.querySelectorAll('[data-mode]').forEach(o => o.classList.toggle('on', o === b));
     render1d();
   });
-  $('w1dBox').querySelectorAll('input').forEach(inp => inp.oninput = () => {
+  $('w1dBox').querySelectorAll('input[type=number]').forEach(inp => inp.oninput = () => {
     const v = parseFloat(inp.value); w1[+inp.dataset.k] = isNaN(v) ? 0 : v; render1d();
   });
+  $('pad1d').onchange = e => { pad1 = e.target.checked ? 1 : 0; if (pad1 && mode !== 'conv') { mode = 'conv'; document.querySelectorAll('[data-mode]').forEach(o => o.classList.toggle('on', o.dataset.mode === 'conv')); } hoverRow = -1; render1d(); };
   $('shiftX').onclick = () => { x1 = [0].concat(X0.slice(0, N1 - 1)); shifted = true; render1d(); };
   $('resetX').onclick = () => { x1 = X0.slice(); shifted = false; render1d(); };
 

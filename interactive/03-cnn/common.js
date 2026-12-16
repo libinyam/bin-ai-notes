@@ -80,14 +80,16 @@
     return counts;
   }
 
-  // 1D 卷积对应的矩阵 W（m × n），mode: 'fc' 全连接 / 'local' 只局部 / 'conv' 局部+共享
-  // 返回 {W, pid}，pid[i][j] 是该位置用的是第几个参数（-1 表示恒为 0）
-  function linearMap1d(n, w, mode, rand) {
-    const k = w.length, m = n - k + 1, W = zeros(m, n), pid = zeros(m, n).map(r => r.fill(-1));
+  // 1D 卷积对应的矩阵 W，mode: 'fc' 全连接 / 'local' 只局部 / 'conv' 局部+共享
+  // pad 只在 conv 模式下用：两边各补 pad 个 0，输出长度 n + 2·pad − k + 1
+  // 返回 {W, pid, params}，pid[i][j] 是该位置用的是第几个参数（-1 表示恒为 0）
+  function linearMap1d(n, w, mode, rand, pad) {
+    pad = mode === 'conv' ? (pad || 0) : 0;
+    const k = w.length, m = n + 2 * pad - k + 1, W = zeros(m, n), pid = zeros(m, n).map(r => r.fill(-1));
     let cnt = 0;
     for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) {
-      const inBand = j >= i && j < i + k;
-      if (mode === 'conv') { if (inBand) { W[i][j] = w[j - i]; pid[i][j] = j - i; } }
+      const t = j - i + pad, inBand = t >= 0 && t < k;
+      if (mode === 'conv') { if (inBand) { W[i][j] = w[t]; pid[i][j] = t; } }
       else if (mode === 'local') { if (inBand) { W[i][j] = rand(); pid[i][j] = cnt++; } }
       else { W[i][j] = rand(); pid[i][j] = cnt++; }
     }
@@ -162,10 +164,41 @@
     return els;
   }
 
+
+  // ---- 第 4 页：小 LeNet 的前向传播（和 code/03-cnn/lenet_numpy.py 完全一样的算法） ----
+  // x: 形状 [C][H][W]；W: [O][C][k][k]
+  function convMulti(x, W, b) {
+    const C = x.length, H = x[0].length, Wd = x[0][0].length, O = W.length, k = W[0][0].length;
+    const Ho = H - k + 1, Wo = Wd - k + 1, y = [];
+    for (let o = 0; o < O; o++) {
+      const m = zeros(Ho, Wo);
+      for (let i = 0; i < Ho; i++) for (let j = 0; j < Wo; j++) {
+        let acc = b[o];
+        for (let c = 0; c < C; c++) for (let u = 0; u < k; u++) for (let v = 0; v < k; v++) acc += W[o][c][u][v] * x[c][i + u][j + v];
+        m[i][j] = acc;
+      }
+      y.push(m);
+    }
+    return y;
+  }
+  function reluMulti(x) { return x.map(m => m.map(r => r.map(v => v > 0 ? v : 0))); }
+  function poolMulti(x) { return x.map(m => pool2d(m, 2, 2, 'max')); }
+  function softmax(z) { const m = Math.max(...z), e = z.map(v => Math.exp(v - m)), s = e.reduce((a, c) => a + c, 0); return e.map(v => v / s); }
+  // img: 28×28 数组，取值 0~1。返回每一层的结果。
+  function lenetForward(L, img) {
+    const x = [img];
+    const c1 = convMulti(x, L.conv1.W, L.conv1.b), r1 = reluMulti(c1), p1 = poolMulti(r1);
+    const c2 = convMulti(p1, L.conv2.W, L.conv2.b), r2 = reluMulti(c2), p2 = poolMulti(r2);
+    const flat = [];
+    p2.forEach(m => m.forEach(r => r.forEach(v => flat.push(v))));   // 按 通道、行、列 的顺序展平
+    const logits = L.fc.b.map((bk, k) => flat.reduce((a, v, mIdx) => a + v * L.fc.W[mIdx][k], bk));
+    return { c1, r1, p1, c2, r2, p2, flat, logits, probs: softmax(logits) };
+  }
+
   function maxAbs(x) { let m = 0; for (const r of x) for (const v of r) m = Math.max(m, Math.abs(v)); return m; }
 
   const api = { zeros, clone, padArr, outSize, conv2d, pool2d, shift2d, rfChain, layerSizes, pathCounts1d,
-    linearMap1d, matvec, rng, fmt, fmtBig, divColor, seqColor, textOn, drawGrid, maxAbs };
+    linearMap1d, matvec, rng, convMulti, reluMulti, poolMulti, softmax, lenetForward, fmt, fmtBig, divColor, seqColor, textOn, drawGrid, maxAbs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CNN = api;
 })(typeof window !== 'undefined' ? window : this);
