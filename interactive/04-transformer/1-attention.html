@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>① 注意力：一个词在看谁</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .sent { display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px 4px; }
+  .tok { display: flex; flex-direction: column; align-items: center; min-width: 58px; flex: 0 0 auto; }
+  .tok button { min-width: 54px; padding: 6px 8px; font-size: 17px; border-radius: 8px; border: 1px solid var(--line); }
+  .tok button.q { outline: 3px solid var(--hot); outline-offset: 1px; font-weight: 600; }
+  .tok button.masked { color: #c4cbd3; text-decoration: line-through; }
+  .tok .col { width: 22px; height: 80px; display: flex; align-items: flex-end; margin-top: 6px; background: var(--soft); border-radius: 3px; }
+  .tok .col div { width: 100%; background: var(--hot); border-radius: 3px; min-height: 1px; }
+  .tok .pct { font-family: Consolas, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .feat { font-size: 12px; color: var(--muted); font-family: Consolas, Menlo, monospace; }
+  table.t td.l { text-align: left; }
+  .mat input { width: 52px; text-align: center; padding: 3px 2px; }
+  .mat td, .mat th { padding: 2px 4px !important; }
+  .hm .cell { font-size: 11px; cursor: pointer; }
+  .hm-wrap { display: grid; gap: 2px; align-items: center; }
+  .rowlab, .collab { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .collab { writing-mode: vertical-rl; text-orientation: upright; height: 46px; text-align: right; letter-spacing: -2px; }
+  .vbar { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 3px 0; }
+  .vbar .name { width: 40px; color: var(--muted); }
+  .vbar .track { width: 220px; height: 14px; background: var(--soft); border-radius: 3px; position: relative; }
+  .vbar .track div { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 3px; }
+  #tauVal { min-width: 64px; display: inline-block; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 4 章目录</a>
+  <a href="1-attention.html" class="cur">① 注意力：一个词在看谁</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-transformer">本章正文</a>
+</nav>
+
+<h1>① 注意力：一个词在看谁</h1>
+<p class="lead">自注意力里，句子中每个词都会问一句“我该从哪些词那里取信息、各取多少”。答案是一组加起来等于 1 的权重。这一页用一个只有 4 个特征的小例子，把这组权重是怎么算出来的一步步摊开。</p>
+<p>每个词先变成一个向量 <span class="math">x</span>，再乘三个共用的矩阵，得到三个向量：</p>
+<ul>
+  <li><b>查询</b> <span class="math">q = W<sub>Q</sub> x</span>：我在找什么样的词。</li>
+  <li><b>键</b> <span class="math">k = W<sub>K</sub> x</span>：我是什么样的词（给别人对照用）。</li>
+  <li><b>值</b> <span class="math">v = W<sub>V</sub> x</span>：别人真要从我这里取走的内容。</li>
+</ul>
+<p>词 <span class="math">i</span> 对词 <span class="math">j</span> 的权重是 <span class="math">a<sub>ij</sub> = softmax<sub>j</sub>( q<sub>i</sub>·k<sub>j</sub> / τ )</span>，输出是加权平均 <span class="math">z<sub>i</sub> = Σ<sub>j</sub> a<sub>ij</sub> v<sub>j</sub></span>。原论文里 <span class="math">τ = √d</span>，<span class="math">d</span> 是键的维数，这里 <span class="math">d = 4</span>，所以默认 <span class="math">τ = 2</span>。</p>
+
+<div class="controls">
+  <label>句子
+    <select id="sentSel"></select>
+  </label>
+  <label>温度 τ
+    <input type="range" id="tau" min="-2" max="3" step="0.05" value="1">
+    <span id="tauVal" class="mono"></span>
+  </label>
+  <button id="tauReset">τ = √d = 2</button>
+  <label><input type="checkbox" id="causal"> 因果掩码（只准看前面的词，GPT 用的）</label>
+</div>
+
+<p class="small muted">点句子里任意一个词，把它当作“提问的词”（红框）。柱子是它分给每个词的权重。</p>
+<div class="sent" id="sent"></div>
+<div class="box" id="noteBox"></div>
+
+<h2>这组权重是怎么算出来的</h2>
+<div class="row">
+  <div class="panel" style="flex:1 1 520px; overflow-x:auto">
+    <div class="cap" id="calcCap"></div>
+    <table class="t" id="calcTable"></table>
+  </div>
+  <div class="panel" style="flex:0 1 330px">
+    <div class="cap" id="outCap"></div>
+    <div id="outBars"></div>
+    <p class="small muted" id="outNote"></p>
+  </div>
+</div>
+
+<h2>整张注意力表</h2>
+<p>每个词都在同时做同样的事。把每个词的权重排成一行，就是一张 <span class="math">n × n</span> 的表，也就是 <span class="math">softmax(QK<sup>⊤</sup>/τ)</span>。每行加起来是 1。点某一行，等于在上面点那个词。</p>
+<div id="hm" class="hm-wrap"></div>
+<p class="small muted" id="hmNote"></p>
+
+<h2>改一改 W<sub>Q</sub> 和 W<sub>K</sub></h2>
+<p>这两个矩阵对句子里所有词共用，真模型里是训练出来的。这里是手调的：每列对应输入的一个特征，看“有这个特征的词，查询（或键）里会出现什么”。比如 <span class="math">W<sub>Q</sub></span> 的“指代”列是 (6, 0, 0, 0)：代词的查询只在“活物”这一维上有值，所以它去找活物；“动作”列是 (4, 4, 0, 0)：动词既找活物（谁在做），也找物体（对什么做）；“活物”和“物体”两列是 (0, 0, 2, 0)：名词去找动词。</p>
+<div class="controls">
+  <button id="randBtn">换成随机矩阵（像没训练过）</button>
+  <button id="resetBtn">恢复手调的矩阵</button>
+</div>
+<div class="row">
+  <div class="panel"><div class="cap">W<sub>Q</sub>（行：查询的维度；列：输入的特征）</div><table class="t mat" id="wq"></table></div>
+  <div class="panel"><div class="cap">W<sub>K</sub>（默认是单位矩阵：键就是词本身的特征）</div><table class="t mat" id="wk"></table></div>
+</div>
+<p class="small muted">这一页 <span class="math">W<sub>V</sub></span> 固定为单位矩阵，值向量就是词本身的特征，这样右上角的输出能直接读出“取到了哪些特征”。</p>
+
+<div class="note">
+  <p><b>温度 τ 管的是“多专一”。</b>打分都除以 τ 再进 softmax。τ 小，最大的那个分数被放大，权重几乎全压到一个词上（接近普通字典的“只取一项”）；τ 大，所有分数都被拉向 0，权重趋于平均，什么都看一点。把滑块拖到两头试试。</p>
+  <p><b>为什么原论文取 τ = √d。</b>如果 <span class="math">q</span> 和 <span class="math">k</span> 的每个分量是独立的、均值 0、方差 1，那么 <span class="math">q·k</span> 是 <span class="math">d</span> 项之和，方差是 <span class="math">d</span>。维数一大（真模型里 <span class="math">d</span> 常是 64 或 128），打分的量级随之变大，softmax 就会被推到几乎 one-hot，梯度很小，学不动。除以 √d 把方差拉回 1。</p>
+  <p><b>随机矩阵说明什么。</b>点“换成随机矩阵”，权重变得没道理：谁看谁和词义无关。注意力公式本身不懂语言，懂语言的是训练出来的 <span class="math">W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub></span>。</p>
+  <p><b>因果掩码。</b>打开后，表的右上三角被挡住（打分当成 −∞，softmax 之后权重是 0），每个词只能看见自己和前面的词。GPT 就是这样训练“预测下一个词”的，正文 4.10 细讲。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 4 章 · 交互演示 · 纯 HTML，双击即可打开 · 数值和 <code>code/04-transformer/attention_numpy.py</code> 一致</footer>
+</main>
+
+<script src="attn.js"></script>
+<script>
+(function () {
+  const A = window.Attn;
+  const $ = id => document.getElementById(id);
+  const F = A.FEATURES;
+  const D = F.length;
+  const FCOL = ['#0969da', '#bf8700', '#1a7f37', '#8250df'];
+  let sIdx = 0, focus = A.SENTENCES[0].focus;
+  let WQ = A.WQ0.map(r => r.slice()), WK = A.WK0.map(r => r.slice());
+  const WV = A.WK0.map(r => r.slice());
+  let randSeed = 7;
+
+  const fmt = (v, d) => { const s = v.toFixed(d); return s === '-' + (0).toFixed(d) ? (0).toFixed(d) : s; };
+  const tau = () => Math.pow(2, +$('tau').value);
+  const vecStr = v => '(' + v.map(x => fmt(x, 1)).join(', ') + ')';
+
+  A.SENTENCES.forEach((s, i) => {
+    const o = document.createElement('option'); o.value = i; o.textContent = s.words.join(' ');
+    $('sentSel').appendChild(o);
+  });
+
+  function heat(v) { // 0 → 白，1 → 深红
+    const a = Math.max(0, Math.min(1, v));
+    const base = [207, 34, 46];
+    const c = base.map(x => Math.round(255 + (x - 255) * a * 0.92));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+
+  function buildMat(id, W, onChange) {
+    const t = $(id); t.innerHTML = '';
+    const hr = document.createElement('tr');
+    hr.innerHTML = '<th></th>' + F.map(f => `<th>${f}</th>`).join('');
+    t.appendChild(hr);
+    W.forEach((row, i) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<th>${F[i]}</th>`;
+      row.forEach((v, j) => {
+        const td = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.step = '0.5'; inp.value = v;
+        inp.oninput = () => { const x = parseFloat(inp.value); W[i][j] = isFinite(x) ? x : 0; onChange(); };
+        td.appendChild(inp); tr.appendChild(td);
+      });
+      t.appendChild(tr);
+    });
+  }
+
+  function render() {
+    const S = A.SENTENCES[sIdx];
+    const words = S.words, n = words.length;
+    const X = A.embed(words);
+    const T = tau(), causal = $('causal').checked;
+    const r = A.attention(X, WQ, WK, WV, T, causal);
+    const a = r.A[focus];
+    $('tauVal').textContent = 'τ = ' + fmt(T, 2);
+
+    // 句子 + 柱子
+    const sent = $('sent'); sent.innerHTML = '';
+    words.forEach((w, j) => {
+      const d = document.createElement('div'); d.className = 'tok';
+      const b = document.createElement('button');
+      b.textContent = w;
+      if (j === focus) b.classList.add('q');
+      const masked = causal && j > focus;
+      if (masked) b.classList.add('masked');
+      b.style.background = j === focus ? '#fff' : heat(a[j]);
+      b.style.color = a[j] > 0.55 && j !== focus ? '#fff' : '';
+      b.onclick = () => { focus = j; render(); };
+      b.title = '特征 ' + vecStr(X[j]);
+      const col = document.createElement('div'); col.className = 'col';
+      const bar = document.createElement('div'); bar.style.height = (a[j] * 100) + '%';
+      col.appendChild(bar);
+      const pct = document.createElement('div'); pct.className = 'pct';
+      pct.textContent = masked ? '挡住' : (a[j] * 100).toFixed(1) + '%';
+      d.append(b, col, pct);
+      sent.appendChild(d);
+    });
+    const ent = A.entropy(a.filter((_, j) => !(causal && j > focus)));
+    const visible = causal ? focus + 1 : n;
+    $('noteBox').innerHTML =
+      `<b>“${words[focus]}”</b> 的查询 q = W<sub>Q</sub>x = <span class="mono">${vecStr(r.Q[focus])}</span>（按 ${F.join('、')} 排）。` +
+      (() => { const mx = Math.max(...a), tops = words.filter((_, j) => a[j] > mx - 1e-9);
+        return `权重最大的是 ${tops.map(w => `<b>“${w}”</b>`).join('、')}${tops.length > 1 ? '（并列）' : ''}（${(mx * 100).toFixed(1)}%${tops.length > 1 ? ' 各' : ''}）。`; })() +
+      `<span class="muted">有效“看了”约 ${Math.exp(ent).toFixed(1)} 个词（权重分布熵的指数；平均分给 ${visible} 个词时是 ${visible}）。</span>` +
+      (focus === S.focus ? `<br>${S.note}` : '');
+
+    // 算式表
+    $('calcCap').innerHTML = `“${words[focus]}”对每个词：先点积，再除以 τ，再 softmax`;
+    const ex = r.S[focus].map((v, j) => (causal && j > focus) ? null : v);
+    const m = Math.max(...ex.filter(v => v !== null));
+    const exps = ex.map(v => v === null ? 0 : Math.exp(v - m));
+    const sum = exps.reduce((s, v) => s + v, 0);
+    let html = '<tr><th>词 j</th><th>键 k<sub>j</sub></th><th>q·k<sub>j</sub></th><th>÷ τ</th><th>e<sup>(· − max)</sup></th><th>权重 a<sub>j</sub></th></tr>';
+    words.forEach((w, j) => {
+      const masked = causal && j > focus;
+      html += `<tr${masked ? ' class="muted"' : ''}><td>${w}</td><td class="mono">${vecStr(r.K[j])}</td>` +
+        `<td class="mono">${fmt(r.raw[focus][j], 2)}</td>` +
+        `<td class="mono">${masked ? '−∞（挡住）' : fmt(r.S[focus][j], 2)}</td>` +
+        `<td class="mono">${masked ? '0' : fmt(exps[j], 3)}</td>` +
+        `<td class="mono" style="background:${heat(a[j])};color:${a[j] > 0.55 ? '#fff' : ''}">${fmt(a[j], 3)}</td></tr>`;
+    });
+    html += `<tr><td colspan="4" class="l muted">减去最大值再取指数，结果不变，只是防止溢出</td><td class="mono">和 ${fmt(sum, 3)}</td><td class="mono">${fmt(a.reduce((s, v) => s + v, 0), 3)}</td></tr>`;
+    $('calcTable').innerHTML = html;
+
+    // 输出向量
+    $('outCap').innerHTML = `输出 z = Σ a<sub>j</sub> v<sub>j</sub>（“${words[focus]}”取回来的内容）`;
+    const z = r.Z[focus], x0 = X[focus];
+    $('outBars').innerHTML = F.map((f, c) =>
+      `<div class="vbar"><span class="name">${f}</span><span class="track"><div style="width:${Math.max(0, Math.min(1, Math.abs(z[c]))) * 100}%;background:${FCOL[c]}"></div></span><span class="mono">${fmt(z[c], 3)}</span></div>`
+    ).join('');
+    $('outNote').innerHTML = `“${words[focus]}”自己的特征是 <span class="mono">${vecStr(x0)}</span>。` +
+      `输出是各个词的值按权重混在一起：从谁那里取得多，输出就像谁。真模型里这个 z 会再加回原来的 x（残差，4.8），所以注意力之后，“它”的向量里就带上了“小猫”的信息。`;
+
+    // 热力图
+    const hm = $('hm'); hm.innerHTML = '';
+    const size = n > 9 ? 40 : 46;
+    hm.style.gridTemplateColumns = `auto repeat(${n}, ${size}px)`;
+    hm.appendChild(document.createElement('div'));
+    words.forEach(w => { const c = document.createElement('div'); c.className = 'collab'; c.textContent = w; hm.appendChild(c); });
+    r.A.forEach((row, i) => {
+      const lab = document.createElement('div'); lab.className = 'rowlab'; lab.textContent = words[i] + ' →';
+      if (i === focus) lab.style.color = 'var(--hot)', lab.style.fontWeight = '600';
+      hm.appendChild(lab);
+      row.forEach((v, j) => {
+        const c = document.createElement('div'); c.className = 'cell';
+        c.style.width = c.style.height = size + 'px';
+        c.style.background = (causal && j > i) ? '#eef1f4' : heat(v);
+        c.style.color = v > 0.55 ? '#fff' : (v < 0.005 ? '#c4cbd3' : '');
+        c.textContent = (causal && j > i) ? '' : (v * 100).toFixed(0);
+        if (i === focus) c.style.boxShadow = 'inset 0 0 0 2px var(--hot)';
+        c.title = `${words[i]} → ${words[j]}：${(v * 100).toFixed(1)}%`;
+        c.onclick = () => { focus = i; render(); };
+        hm.appendChild(c);
+      });
+    });
+    $('hmNote').textContent = '格子里是百分比。行：提问的词；列：被看的词。' + (causal ? '灰色是被因果掩码挡住的位置。' : '');
+  }
+
+  $('sentSel').onchange = () => { sIdx = +$('sentSel').value; focus = A.SENTENCES[sIdx].focus; render(); };
+  $('tau').oninput = render;
+  $('tauReset').onclick = () => { $('tau').value = 1; render(); };
+  $('causal').onchange = render;
+  const rebuild = () => { buildMat('wq', WQ, render); buildMat('wk', WK, render); render(); };
+  $('randBtn').onclick = () => {
+    WQ = A.randomMatrix(D, randSeed, 2); WK = A.randomMatrix(D, randSeed + 1000, 2); randSeed += 1; rebuild();
+  };
+  $('resetBtn').onclick = () => { WQ = A.WQ0.map(r => r.slice()); WK = A.WK0.map(r => r.slice()); rebuild(); };
+  rebuild();
+})();
+</script>
+</body>
+</html>

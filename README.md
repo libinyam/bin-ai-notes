@@ -15,7 +15,7 @@
 1. [从感知机到多层网络](chapters/01-perceptron-mlp/)：万有逼近定理
 2. [反向传播](chapters/02-backprop/)：伴随与 VJP，手写一个小自动微分
 3. [卷积神经网络 CNN](chapters/03-cnn/)：卷积是被约束的线性映射；感受野与池化 · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/)
-4. [注意力与 Transformer](chapters/04-transformer/)：注意力是加权求和，手写 mini Transformer
+4. [注意力与 Transformer](chapters/04-transformer/)：从 RNN 的瓶颈到自注意力，再到 GPT · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/04-transformer/)
 5. [大模型的训练与推理](chapters/05-llm-train-infer/)：预训练、KV cache、量化
 
 ### 下篇 · Agent
@@ -41,4 +41,5 @@
 | 章 | 正文 | 代码 | 交互演示 |
 |---|---|---|---|
 | 3 CNN | 完整走一遍（第二版） | ✓ | ✓ |
+| 4 Transformer | 大纲 | 注意力自检 | ① 注意力 |
 | 其他 | 待写 | | |

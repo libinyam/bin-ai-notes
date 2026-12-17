@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 4 章 注意力与 Transformer · 交互演示</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>第 4 章 · 注意力与 Transformer：交互演示</h1>
+<p class="lead">这一章的演示按正文顺序陆续加上。现在有第 ① 页，后面计划做：RNN 把整句压成一个向量的瓶颈、位置编码、一个 Transformer 块里形状怎么变、GPT 的因果掩码和逐词生成。</p>
+<table class="t" style="width:100%">
+  <tr><th style="width:26%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
+  <tr><td style="text-align:left"><a href="1-attention.html">① 注意力：一个词在看谁</a></td>
+      <td style="text-align:left">自注意力的权重 softmax(q·k / τ) 是怎么一步步算出来的；为什么除以 √d；输出为什么是加权平均。</td>
+      <td style="text-align:left">点一个词看它对每个词的权重和算式；拖温度；改 W<sub>Q</sub>、W<sub>K</sub> 或换成随机矩阵；打开因果掩码看整张表。</td></tr>
+</table>
+<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，双击就能在浏览器里打开。数值和 <code>code/04-transformer/attention_numpy.py</code> 一致。</p>
+<footer>《Bin 的 AI 学习笔记》第 4 章 · <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-transformer">本章正文</a></footer>
+</main>
+</body>
+</html>
