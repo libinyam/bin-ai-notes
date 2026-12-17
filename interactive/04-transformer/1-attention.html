@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>① 注意力：一个词在看谁</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <style>
   .sent { display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px 4px; }
   .tok { display: flex; flex-direction: column; align-items: center; min-width: 58px; flex: 0 0 auto; }
   .tok button { min-width: 54px; padding: 6px 8px; font-size: 17px; border-radius: 8px; border: 1px solid var(--line); }
   .tok button.q { outline: 3px solid var(--hot); outline-offset: 1px; font-weight: 600; }
-  .tok button.masked { color: #c4cbd3; text-decoration: line-through; }
+  .tok button.masked { color: #b6bec7; border-style: dashed; background: #fff !important; }
   .tok .col { width: 22px; height: 80px; display: flex; align-items: flex-end; margin-top: 6px; background: var(--soft); border-radius: 3px; }
   .tok .col div { width: 100%; background: var(--hot); border-radius: 3px; min-height: 1px; }
   .tok .pct { font-family: Consolas, Menlo, monospace; font-size: 12px; color: var(--muted); }
@@ -19,9 +20,11 @@
   .mat input { width: 52px; text-align: center; padding: 3px 2px; }
   .mat td, .mat th { padding: 2px 4px !important; }
   .hm .cell { font-size: 11px; cursor: pointer; }
-  .hm-wrap { display: grid; gap: 2px; align-items: center; }
+  .hm-scroll { overflow-x: auto; }
+  .hm-wrap { display: grid; gap: 2px; align-items: center; width: max-content; }
   .rowlab, .collab { font-size: 13px; color: var(--muted); white-space: nowrap; }
-  .collab { writing-mode: vertical-rl; text-orientation: upright; height: 46px; text-align: right; letter-spacing: -2px; }
+  .collab { text-align: center; font-size: 12px; padding-bottom: 2px; }
+  .rowlab { text-align: right; padding-right: 6px; }
   .vbar { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 3px 0; }
   .vbar .name { width: 40px; color: var(--muted); }
   .vbar .track { width: 220px; height: 14px; background: var(--soft); border-radius: 3px; position: relative; }
@@ -78,7 +81,7 @@
 
 <h2>整张注意力表</h2>
 <p>每个词都在同时做同样的事。把每个词的权重排成一行，就是一张 <span class="math">n × n</span> 的表，也就是 <span class="math">softmax(QK<sup>⊤</sup>/τ)</span>。每行加起来是 1。点某一行，等于在上面点那个词。</p>
-<div id="hm" class="hm-wrap"></div>
+<div class="hm-scroll"><div id="hm" class="hm-wrap"></div></div>
 <p class="small muted" id="hmNote"></p>
 
 <h2>改一改 W<sub>Q</sub> 和 W<sub>K</sub></h2>
@@ -91,7 +94,7 @@
   <div class="panel"><div class="cap">W<sub>Q</sub>（行：查询的维度；列：输入的特征）</div><table class="t mat" id="wq"></table></div>
   <div class="panel"><div class="cap">W<sub>K</sub>（默认是单位矩阵：键就是词本身的特征）</div><table class="t mat" id="wk"></table></div>
 </div>
-<p class="small muted">这一页 <span class="math">W<sub>V</sub></span> 固定为单位矩阵，值向量就是词本身的特征，这样右上角的输出能直接读出“取到了哪些特征”。</p>
+<p class="small muted">这一页 <span class="math">W<sub>V</sub></span> 固定为单位矩阵，值向量就是词本身的特征，这样上面“输出 z”那几根条能直接读出“取到了哪些特征”。</p>
 
 <div class="note">
   <p><b>温度 τ 管的是“多专一”。</b>打分都除以 τ 再进 softmax。τ 小，最大的那个分数被放大，权重几乎全压到一个词上（接近普通字典的“只取一项”）；τ 大，所有分数都被拉向 0，权重趋于平均，什么都看一点。把滑块拖到两头试试。</p>
