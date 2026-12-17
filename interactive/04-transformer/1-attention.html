@@ -122,6 +122,8 @@
   let randSeed = 7;
 
   const fmt = (v, d) => { const s = v.toFixed(d); return s === '-' + (0).toFixed(d) ? (0).toFixed(d) : s; };
+  const same = (X, Y) => X.every((r, i) => r.every((v, j) => v === Y[i][j]));
+  const isDefault = () => same(WQ, A.WQ0) && same(WK, A.WK0);
   const tau = () => Math.pow(2, +$('tau').value);
   const vecStr = v => '(' + v.map(x => fmt(x, 1)).join(', ') + ')';
 
@@ -193,7 +195,8 @@
       (() => { const mx = Math.max(...a), tops = words.filter((_, j) => a[j] > mx - 1e-9);
         return `权重最大的是 ${tops.map(w => `<b>“${w}”</b>`).join('、')}${tops.length > 1 ? '（并列）' : ''}（${(mx * 100).toFixed(1)}%${tops.length > 1 ? ' 各' : ''}）。`; })() +
       `<span class="muted">有效“看了”约 ${Math.exp(ent).toFixed(1)} 个词（权重分布熵的指数；平均分给 ${visible} 个词时是 ${visible}）。</span>` +
-      (focus === S.focus ? `<br>${S.note}` : '');
+      (focus === S.focus && isDefault() ? `<br>${S.note}` : '') +
+      (isDefault() ? '' : '<br><span class="muted">现在用的不是手调的矩阵，句子下面那段解释不再适用。</span>');
 
     // 算式表
     $('calcCap').innerHTML = `“${words[focus]}”对每个词：先点积，再除以 τ，再 softmax`;
@@ -220,7 +223,7 @@
       `<div class="vbar"><span class="name">${f}</span><span class="track"><div style="width:${Math.max(0, Math.min(1, Math.abs(z[c]))) * 100}%;background:${FCOL[c]}"></div></span><span class="mono">${fmt(z[c], 3)}</span></div>`
     ).join('');
     $('outNote').innerHTML = `“${words[focus]}”自己的特征是 <span class="mono">${vecStr(x0)}</span>。` +
-      `输出是各个词的值按权重混在一起：从谁那里取得多，输出就像谁。真模型里这个 z 会再加回原来的 x（残差，4.8），所以注意力之后，“它”的向量里就带上了“小猫”的信息。`;
+      `输出是各个词的值按权重混在一起：从谁那里取得多，输出就像谁。真模型里这个 z 会再加回原来的 x（残差，4.8），所以注意力之后，“${words[focus]}”的向量里就带上了“${words[a.indexOf(Math.max(...a))]}”的信息。`;
 
     // 热力图
     const hm = $('hm'); hm.innerHTML = '';
