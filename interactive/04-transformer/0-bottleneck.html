@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>⓪ 瓶颈：把一整句话压进一个向量</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  svg text { font-size: 11px; fill: var(--muted); }
+  .chart { overflow-x: auto; }
+  .sum { font-size: 18px; }
+  .kv { display: inline-block; min-width: 48px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 4 章目录</a>
+  <a href="0-bottleneck.html" class="cur">⓪ 瓶颈</a>
+  <a href="1-attention.html">① 注意力</a>
+  <a href="2-positional.html">② 位置编码</a>
+  <a href="3-block.html">③ Transformer 块</a>
+  <a href="4-gpt.html">④ GPT 逐字生成</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-transformer">本章正文</a>
+</nav>
+
+<h1>⓪ 瓶颈：把一整句话压进一个向量</h1>
+<p class="lead">RNN 一个词一个词地读，读完把最后的状态 <span class="math">h<sub>n</sub></span> 交给解码器。不管句子多长，交出去的都只是这一个 <span class="math">d</span> 维向量。这一页用一个最简单的 RNN 看看：它到底装得下多少东西。</p>
+
+<p>为了能画出来，把每个“词”简化成一个数 <span class="math">x<sub>t</sub></span>，RNN 也取最简单的线性版本：</p>
+<p style="text-align:center"><span class="math">h<sub>t</sub> = A h<sub>t−1</sub> + b x<sub>t</sub></span>，<span class="math">h<sub>0</sub> = 0</span>，<span class="math">A = ρ Q</span>（<span class="math">Q</span> 是一个固定的旋转，<span class="math">ρ ≤ 1</span> 控制旧信息每一步衰减多少）。</p>
+<p>展开就是 <span class="math">h<sub>n</sub> = Σ<sub>t</sub> A<sup>n−t</sup> b x<sub>t</sub> = M x</span>：一个 <span class="math">d × n</span> 的矩阵乘以整句话。解码器只拿到这 <span class="math">d</span> 个数（存的时候还带一点误差 <span class="math">σ</span>），然后尽力把 <span class="math">x</span> 找回来。</p>
+
+<div class="controls">
+  <label>句子长度 n <input type="range" id="n" min="1" max="40" step="1" value="12"> <span id="nVal" class="mono kv"></span></label>
+  <label>状态维数 d <input type="range" id="d" min="1" max="16" step="1" value="8"> <span id="dVal" class="mono kv"></span></label>
+</div>
+<div class="controls">
+  <label>衰减 ρ <input type="range" id="rho" min="0.5" max="1" step="0.01" value="0.9"> <span id="rhoVal" class="mono kv"></span></label>
+  <label>存储误差 σ <input type="range" id="sig" min="-3" max="-0.3" step="0.05" value="-1.3"> <span id="sigVal" class="mono kv"></span></label>
+</div>
+
+<h3>原句和找回来的句子</h3>
+<div class="chart"><svg id="recon" height="190"></svg></div>
+<p class="small muted"><span class="legend" style="background:#c4cbd3"></span>原来的 <span class="math">x<sub>t</sub></span>　<span class="legend" style="background:var(--accent)"></span>从 <span class="math">h<sub>n</sub></span> 找回来的 <span class="math">x̂<sub>t</sub></span>。最右边是最后读的词。</p>
+
+<h3>每个词能找回多少</h3>
+<div class="chart"><svg id="rbars" height="150"></svg></div>
+<p class="sum">加起来：<b id="rsum"></b>　上限：<span class="math">d</span> = <b id="dcap"></b></p>
+<div class="note" id="verdict"></div>
+
+<h2>这个“能找回的比例”是什么</h2>
+<p>把每个 <span class="math">x<sub>t</sub></span> 看成事先不知道、大小约为 1 的随机数，存储误差是大小约为 <span class="math">σ</span> 的随机数。看到 <span class="math">h<sub>n</sub></span> 之后，对 <span class="math">x<sub>t</sub></span> 最好的猜测是</p>
+<p style="text-align:center"><span class="math">x̂ = M<sup>⊤</sup>(M M<sup>⊤</sup> + σ<sup>2</sup> I)<sup>−1</sup> h<sub>n</sub></span>，</p>
+<p>第 <span class="math">t</span> 个词“能找回的比例”是矩阵 <span class="math">R = M<sup>⊤</sup>(M M<sup>⊤</sup> + σ<sup>2</sup> I)<sup>−1</sup> M</span> 的第 <span class="math">t</span> 个对角元，在 0 到 1 之间：1 表示完全确定，0 表示和没看一样。关键是它们的和：</p>
+<p style="text-align:center"><span class="math">Σ<sub>t</sub> R<sub>tt</sub> = tr R = Σ<sub>i</sub> s<sub>i</sub><sup>2</sup> / (s<sub>i</sub><sup>2</sup> + σ<sup>2</sup>) ≤ rank M ≤ d</span>，</p>
+<p>（<span class="math">s<sub>i</sub></span> 是 <span class="math">M</span> 的奇异值。）<b>不管句子多长，总共能找回的“词数”不超过 <span class="math">d</span>。</b>句子越长，每个词分到的越少；再加上衰减 <span class="math">ρ &lt; 1</span>，越早读的词越先被挤掉。</p>
+
+<div class="note">
+<p><b>真 RNN 也一样吗？</b>真 RNN 有非线性（tanh）、门控（LSTM、GRU），可以更聪明地决定记什么、忘什么，但最后交出去的仍然是一个固定长度的向量。长句子翻译变差，正是 Bahdanau 等人 2014 年那篇论文要解决的问题，他们把这个固定长度的向量叫作瓶颈。</p>
+<p><b>注意力怎么做。</b>不只交 <span class="math">h<sub>n</sub></span>，把 <span class="math">h<sub>1</sub>, …, h<sub>n</sub></span> 全留着（这个例子里 <span class="math">b<sup>⊤</sup>(h<sub>t</sub> − A h<sub>t−1</sub>) = x<sub>t</sub></span>，每个词都原样可取）。解码器需要什么，就回头按相关程度取一份加权平均。存下来的数从 <span class="math">d</span> 个变成 <span class="math">n · d</span> 个，跟着句子长度一起长。下一页 ① 讲这份加权平均怎么算。</p>
+<p><b>为什么要 ρ &lt; 1。</b>如果 <span class="math">A</span> 的特征值大于 1，<span class="math">h</span> 会越读越大，训练时梯度也会爆炸；小于 1 又会让早期的词指数衰减（梯度消失）。这一页把 <span class="math">ρ</span> 拉到 1，误差调小，会看到 <span class="math">n ≤ d</span> 时每个词都能找回，<span class="math">n &gt; d</span> 时还是不行：衰减只是让问题更糟，根本原因是维数。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 4 章 · 正文 4.1 · 数值和 <code>code/04-transformer/transformer_numpy.py</code> 的 <code>bottleneck_demo</code> 一致</footer>
+</main>
+<script src="tf.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+
+  function svgEl(tag, attrs, text) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function params() {
+    return { n: +$('n').value, d: +$('d').value, rho: +$('rho').value, sigma: Math.pow(10, +$('sig').value) };
+  }
+
+  function drawRecon(svg, x, xhat) {
+    const n = x.length, bw = Math.max(8, Math.min(26, Math.floor(820 / n) - 4)), gap = 4;
+    const W = 40 + n * (bw + gap) + 10, H = 190, mid = 95, scale = 32;
+    svg.setAttribute('width', W);
+    svg.innerHTML = '';
+    svg.appendChild(svgEl('line', { x1: 36, x2: W - 6, y1: mid, y2: mid, stroke: '#d1d9e0' }));
+    [-2, 2].forEach(v => {
+      svg.appendChild(svgEl('text', { x: 30, y: mid - v * scale + 4, 'text-anchor': 'end' }, v));
+      svg.appendChild(svgEl('line', { x1: 36, x2: W - 6, y1: mid - v * scale, y2: mid - v * scale, stroke: '#eef1f4' }));
+    });
+    const clip = v => Math.max(-2.8, Math.min(2.8, v));
+    for (let t = 0; t < n; t++) {
+      const x0 = 40 + t * (bw + gap);
+      const half = bw / 2 - 1;
+      [[x[t], '#c4cbd3', 0], [xhat[t], '#0969da', half + 1]].forEach(([v, col, off]) => {
+        const y = mid - clip(v) * scale;
+        svg.appendChild(svgEl('rect', { x: x0 + off, y: Math.min(y, mid), width: half, height: Math.max(1, Math.abs(y - mid)), fill: col, rx: 1 }));
+      });
+      if (n <= 24 || t % 2 === 0 || t === n - 1)
+        svg.appendChild(svgEl('text', { x: x0 + bw / 2, y: H - 4, 'text-anchor': 'middle' }, t + 1));
+    }
+  }
+
+  function drawR(svg, r) {
+    const n = r.length, bw = Math.max(8, Math.min(26, Math.floor(820 / n) - 4)), gap = 4;
+    const W = 40 + n * (bw + gap) + 10, H = 150, base = 125, top = 15;
+    svg.setAttribute('width', W);
+    svg.innerHTML = '';
+    [0, 0.5, 1].forEach(v => {
+      const y = base - v * (base - top);
+      svg.appendChild(svgEl('line', { x1: 36, x2: W - 6, y1: y, y2: y, stroke: v === 0 ? '#d1d9e0' : '#eef1f4' }));
+      svg.appendChild(svgEl('text', { x: 30, y: y + 4, 'text-anchor': 'end' }, v));
+    });
+    for (let t = 0; t < n; t++) {
+      const x0 = 40 + t * (bw + gap), hgt = r[t] * (base - top);
+      svg.appendChild(svgEl('rect', { x: x0, y: base - hgt, width: bw, height: Math.max(1, hgt), fill: r[t] > 0.9 ? '#1a7f37' : r[t] > 0.3 ? '#bf8700' : '#cf222e', rx: 2 }));
+      if (n <= 24 || t % 2 === 0 || t === n - 1)
+        svg.appendChild(svgEl('text', { x: x0 + bw / 2, y: H - 6, 'text-anchor': 'middle' }, t + 1));
+    }
+  }
+
+  function update() {
+    const { n, d, rho, sigma } = params();
+    $('nVal').textContent = n;
+    $('dVal').textContent = d;
+    $('rhoVal').textContent = rho.toFixed(2);
+    $('sigVal').textContent = sigma < 0.01 ? sigma.toFixed(4) : sigma.toFixed(3);
+    const res = TF.bottleneck(n, d, rho, sigma);
+    drawRecon($('recon'), res.x, res.xhat);
+    drawR($('rbars'), res.r);
+    const sum = res.r.reduce((a, b) => a + b, 0);
+    $('rsum').textContent = sum.toFixed(2);
+    $('dcap').textContent = d;
+    const good = res.r.filter(v => v > 0.9).length;
+    let msg;
+    if (n <= d && good === n) msg = `句子只有 ${n} 个词，不超过 ${d} 维，每个词都还能找回来。把 n 拖到 ${d} 以上看看。`;
+    else if (n > d) {
+      const m = Math.min(3, Math.floor(n / 2));
+      const avg = a => (a.reduce((x, y) => x + y, 0) / a.length * 100).toFixed(0);
+      msg = `${n} 个词挤进 ${d} 个数，加起来只能找回约 ${sum.toFixed(1)} 个词的量。最早读的 ${m} 个词平均只找回 ${avg(res.r.slice(0, m))}%，最后读的 ${m} 个词是 ${avg(res.r.slice(-m))}%。`;
+    }
+    else msg = `维数够（n ≤ d），但衰减和存储误差让早期的词找不准：能找回九成以上的有 ${good} 个。把 ρ 调到 1 或者把 σ 调小试试。`;
+    $('verdict').textContent = msg;
+  }
+
+  ['n', 'd', 'rho', 'sig'].forEach(id => $(id).addEventListener('input', update));
+  update();
+})();
+</script>
+</body>
+</html>
