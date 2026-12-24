@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>① 梯度沿时间往回走</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  svg text { font-size: 11px; fill: var(--muted); }
+  .chart { overflow-x: auto; }
+  .kv { display: inline-block; min-width: 54px; }
+  .only-lstm, .only-rnn { display: none; }
+  body.lstm .only-lstm, body.rnn .only-rnn { display: flex; }
+</style>
+</head>
+<body class="rnn">
+<main>
+<nav class="top">
+  <a href="index.html">第 4 章目录</a>
+  <a href="1-gradient-flow.html" class="cur">① 梯度沿时间往回走</a>
+  <a href="2-spectral.html">② 谱半径和范数</a>
+  <a href="3-lstm-poem.html">③ LSTM 逐字生成</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-rnn">本章正文</a>
+</nav>
+
+<h1>① 梯度沿时间往回走：还剩多少</h1>
+<p class="lead">第 <span class="math">t</span> 步的损失要告诉第 <span class="math">k</span> 步“当时该怎么改”，信号得穿过 <span class="math">t − k</span> 个单步雅可比（正文 4.3.4、4.4）。这一页随机生成一个 32 维的 RNN 或 LSTM，喂一段随机输入，把这串雅可比真的乘出来，看它的大小随距离 <span class="math">m = t − k</span> 怎么变。</p>
+
+<div class="controls">
+  <label>单元
+    <select id="model">
+      <option value="tanh">普通 RNN（tanh）</option>
+      <option value="linear">线性 RNN（去掉 tanh）</option>
+      <option value="lstm">LSTM</option>
+    </select></label>
+  <label>序列长度 T <input type="range" id="T" min="10" max="120" step="1" value="60"> <span id="TVal" class="mono kv"></span></label>
+  <button id="reseed">换一组随机数</button>
+</div>
+<div class="controls only-rnn">
+  <label>W 的形状
+    <select id="wtype">
+      <option value="orth">缩放 × 正交矩阵（所有奇异值相等，‖W‖ = ρ(W)）</option>
+      <option value="gauss">缩放 × 高斯矩阵（‖W‖ 比 ρ(W) 大）</option>
+    </select></label>
+  <label>‖W‖ <input type="range" id="scale" min="0.2" max="3" step="0.05" value="1"> <span id="scaleVal" class="mono kv"></span></label>
+</div>
+<div class="controls only-lstm">
+  <label>遗忘门偏置 b<sub>f</sub> <input type="range" id="fb" min="-2" max="5" step="0.1" value="1"> <span id="fbVal" class="mono kv"></span></label>
+  <label>循环权重的标准差 × √H <input type="range" id="lscale" min="0.2" max="3" step="0.05" value="1"> <span id="lscaleVal" class="mono kv"></span></label>
+</div>
+
+<div class="chart"><svg id="plot" height="330"></svg></div>
+<p class="small muted" id="legend"></p>
+<div class="note" id="verdict"></div>
+
+<h2>这张图在算什么</h2>
+<div id="explainRNN">
+<p>普通 RNN 一步是 <span class="math">h<sub>t</sub> = tanh(W h<sub>t−1</sub> + U x<sub>t</sub> + b)</span>，单步雅可比是 <span class="math">∂h<sub>t</sub>/∂h<sub>t−1</sub> = D<sub>t</sub> W</span>，<span class="math">D<sub>t</sub> = diag(1 − h<sub>t</sub><sup>2</sup>)</span>。图里的蓝线是</p>
+<p style="text-align:center"><span class="math">‖∂h<sub>T</sub>/∂h<sub>T−m</sub>‖ = ‖D<sub>T</sub>W · D<sub>T−1</sub>W ⋯ D<sub>T−m+1</sub>W‖</span>（谱范数，用幂迭代算），</p>
+<p>灰色虚线是上界 <span class="math">‖W‖<sup>m</sup></span>（因为 <span class="math">‖D<sub>i</sub>‖ ≤ 1</span>，正文 4.5.2）。线性 RNN 没有 <span class="math">D</span>，蓝线就是 <span class="math">‖W<sup>m</sup>‖</span>，橙线是 <span class="math">ρ(W)<sup>m</sup></span>（正文 4.5.1 的下界）。</p>
+<p>可以试的：</p>
+<ul>
+  <li>tanh、正交、‖W‖ = 1：上界是一条水平线，蓝线照样往下掉。每一步的 <span class="math">D<sub>i</sub></span> 都严格小于 1。</li>
+  <li>tanh、‖W‖ = 1.5：超过 1，却还是衰减。这是 tanh 饱和的效果，说明 ‖W‖ &gt; 1 只是爆炸的必要条件。</li>
+  <li>tanh、‖W‖ 拉到 3：爆炸。</li>
+  <li>线性、高斯：蓝线夹在橙线 <span class="math">ρ<sup>m</sup></span> 和灰线 <span class="math">‖W‖<sup>m</sup></span> 之间，越往后越贴近橙线，这就是 Gelfand 公式 <span class="math">‖W<sup>m</sup>‖<sup>1/m</sup> → ρ(W)</span>。</li>
+</ul>
+</div>
+<div id="explainLSTM" style="display:none">
+<p>LSTM 的状态是 <span class="math">(h, c)</span> 两个向量，单步雅可比是一个 <span class="math">2H × 2H</span> 的分块矩阵（正文 4.7.3）。图里两条线：</p>
+<ul>
+  <li><b>蓝线</b>：完整的 <span class="math">‖∂c<sub>T</sub>/∂c<sub>T−m</sub>‖</span>，包括所有拐进 <span class="math">h</span>、经过 <span class="math">W</span> 的路。</li>
+  <li><b>绿线</b>：只走细胞状态直通路的 <span class="math">max<sub>j</sub> ∏ f<sub>j</sub></span>，就是 <span class="math">diag(f<sub>T</sub>)⋯diag(f<sub>T−m+1</sub>)</span> 的范数（正文 4.7.2）。</li>
+</ul>
+<p>可以试的：把遗忘门偏置从 0 拉到 3，看绿线从几十步就到 10<sup>−10</sup>，变成 100 步还剩零点几。偏置 0 时 <span class="math">f ≈ σ(0) = 0.5</span>，这就是为什么通常把它初始化成 1 或更大。循环权重调大时，蓝线可能比绿线高，甚至超过 1：LSTM 不保证不爆炸，梯度裁剪仍然有用。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 4 章 · 正文 4.3–4.7 · 同样的实验在 <code>code/04-rnn/rnn_numpy.py</code>（实验二）</footer>
+</main>
+<script src="rnn.js"></script>
+<script>
+(function () {
+  'use strict';
+  const L = window.RNNLIB;
+  const $ = id => document.getElementById(id);
+  const H = 32, E = 16;
+  let seed = 1;
+
+  function compute() {
+    const model = $('model').value, T = +$('T').value;
+    const r = L.rng(seed * 7919 + 13);
+    const xs = [];
+    for (let t = 0; t < T; t++) xs.push(Float64Array.from({ length: E }, () => r.normal()));
+    const U = L.mat(model === 'lstm' ? 4 * H : H, E, () => r.normal() / Math.sqrt(E));
+    const out = { m: [], main: [], bound: [], lower: [], direct: [] };
+    if (model !== 'lstm') {
+      const s = +$('scale').value, linear = model === 'linear';
+      let W;
+      if ($('wtype').value === 'orth') {
+        const Q = L.orthogonal(H, r);
+        W = L.mat(H, H, i => s * Q.a[i]);
+      } else {
+        const G = L.mat(H, H, () => r.normal());
+        const g = L.specNorm(G, 80);
+        W = L.mat(H, H, i => s * G.a[i] / g);
+      }
+      // ρ(W) ≈ ‖W^N‖^(1/N)，N = 2^9（Gelfand 公式）。反复平方，每次归一化，记下对数，防止溢出：
+      // W^(2^j) = e^{c_j} P_j，‖P_j‖ = 1
+      const n0 = L.specNorm(W, 80);
+      let P = L.mat(H, H, i => W.a[i] / n0), c = Math.log(n0), pw = 1;
+      for (let k = 0; k < 9; k++) {
+        const P2 = L.mul(P, P), n = L.specNorm(P2, 60);
+        c = 2 * c + Math.log(n); P = L.mat(H, H, i => P2.a[i] / n); pw *= 2;
+      }
+      const rho = Math.exp(c / pw);
+      out.rho = rho; out.normW = s;
+      let h = new Float64Array(H);
+      const J = [];
+      for (let t = 0; t < T; t++) { h = L.rnnStep(W, U, h, xs[t], linear); J.push(L.rnnJac(W, h, linear)); }
+      let M = J[T - 1];
+      for (let m = 1; m < T; m++) {
+        out.m.push(m); out.main.push(L.specNorm(M)); out.bound.push(Math.pow(s, m)); out.lower.push(Math.pow(rho, m));
+        M = L.mul(M, J[T - 1 - m]);
+      }
+    } else {
+      const fb = +$('fb').value, ls = +$('lscale').value;
+      const W = L.mat(4 * H, H, () => r.normal() * ls / Math.sqrt(H));
+      const b = new Float64Array(4 * H);
+      for (let k = H; k < 2 * H; k++) b[k] = fb;
+      let st = { h: new Float64Array(H), c: new Float64Array(H) };
+      const J = [], F = [];
+      for (let t = 0; t < T; t++) { const s = L.lstmStep(W, U, b, st.h, st.c, xs[t]); J.push(L.lstmJac(W, s)); F.push(s.f); st = s; }
+      let M = J[T - 1];
+      const prod = new Float64Array(H).fill(1);
+      for (let m = 1; m < T; m++) {
+        for (let k = 0; k < H; k++) prod[k] *= F[T - m][k];
+        out.m.push(m); out.main.push(L.specNorm(L.block(M, H, H, H, H))); out.direct.push(Math.max(...prod));
+        M = L.mul(M, J[T - 1 - m]);
+      }
+    }
+    return out;
+  }
+
+  function draw(o, model) {
+    const svg = $('plot');
+    const Wd = Math.max(560, Math.min(920, svg.parentElement.clientWidth || 900)), Ht = 330;
+    svg.setAttribute('width', Wd);
+    const padL = 54, padR = 16, padT = 14, padB = 34;
+    const lo = -20, hi = 10;
+    const X = m => padL + (m - 1) / Math.max(1, o.m.length - 1) * (Wd - padL - padR);
+    const Y = v => { const l = Math.log10(Math.max(v, 1e-300)); const c = Math.max(lo, Math.min(hi, l)); return padT + (hi - c) / (hi - lo) * (Ht - padT - padB); };
+    let s = '';
+    for (let e = lo; e <= hi; e += 5) {
+      s += '<line x1="' + padL + '" x2="' + (Wd - padR) + '" y1="' + Y(10 ** e) + '" y2="' + Y(10 ** e) + '" stroke="' + (e === 0 ? '#8c959f' : '#eaeef2') + '"/>';
+      s += '<text x="' + (padL - 6) + '" y="' + (Y(10 ** e) + 4) + '" text-anchor="end">10^' + e + '</text>';
+    }
+    const ticks = [1, 10, 20, 40, 60, 80, 100, 120].filter(m => m <= o.m.length);
+    for (const m of ticks) s += '<text x="' + X(m) + '" y="' + (Ht - 12) + '" text-anchor="middle">' + m + '</text>';
+    s += '<text x="' + ((padL + Wd) / 2) + '" y="' + (Ht - 0) + '" text-anchor="middle">往回走的步数 m</text>';
+    const path = (arr, color, dash) => {
+      if (!arr.length) return '';
+      let d = '';
+      arr.forEach((v, i) => { d += (i ? 'L' : 'M') + X(o.m[i]).toFixed(1) + ',' + Y(v).toFixed(1); });
+      return '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"' + (dash ? ' stroke-dasharray="5 4"' : '') + '/>';
+    };
+    if (model !== 'lstm') {
+      s += path(o.bound, '#8c959f', true);
+      if (model === 'linear') s += path(o.lower, '#bf8700', true);
+    } else {
+      s += path(o.direct, '#1a7f37', false);
+    }
+    s += path(o.main, '#0969da', false);
+    svg.innerHTML = s;
+    if (model === 'lstm') {
+      $('legend').innerHTML = '<span class="legend" style="background:#0969da"></span>完整的 ‖∂c<sub>T</sub>/∂c<sub>T−m</sub>‖ <span class="legend" style="background:#1a7f37"></span>细胞直通路 max ∏ f。纵轴是对数刻度，超出 10<sup>−20</sup>…10<sup>10</sup> 的部分画在边上。';
+    } else {
+      $('legend').innerHTML = '<span class="legend" style="background:#0969da"></span>‖∂h<sub>T</sub>/∂h<sub>T−m</sub>‖ <span class="legend" style="background:#8c959f"></span>上界 ‖W‖<sup>m</sup>' +
+        (model === 'linear' ? ' <span class="legend" style="background:#bf8700"></span>下界 ρ(W)<sup>m</sup>（ρ(W) ≈ ' + o.rho.toFixed(3) + '）' : '') + '。纵轴是对数刻度，超出 10<sup>−20</sup>…10<sup>10</sup> 的部分画在边上。';
+    }
+    const at = k => o.main[Math.min(k, o.main.length) - 1];
+    const fmt = v => (v >= 1e-3 && v < 1e4) ? v.toPrecision(3) : v.toExponential(1);
+    const last = o.main[o.main.length - 1];
+    let msg = '往回 10 步还剩 <b>' + fmt(at(10)) + '</b>，往回 ' + o.m.length + ' 步还剩 <b>' + fmt(last) + '</b>。';
+    if (last > 10) msg += '<span class="bad">爆炸了。</span>';
+    else if (last < 1e-3) msg += '<span class="bad">远处的信号基本传不回来。</span>';
+    else msg += '<span class="ok">远处的信号还在。</span>';
+    if (model === 'lstm') msg += ' 直通路 ∏f 往回 ' + o.m.length + ' 步：<b>' + fmt(o.direct[o.direct.length - 1]) + '</b>。';
+    $('verdict').innerHTML = msg;
+  }
+
+  function update() {
+    const model = $('model').value;
+    document.body.className = model === 'lstm' ? 'lstm' : 'rnn';
+    $('explainRNN').style.display = model === 'lstm' ? 'none' : '';
+    $('explainLSTM').style.display = model === 'lstm' ? '' : 'none';
+    $('TVal').textContent = $('T').value;
+    $('scaleVal').textContent = (+$('scale').value).toFixed(2);
+    $('fbVal').textContent = (+$('fb').value).toFixed(1);
+    $('lscaleVal').textContent = (+$('lscale').value).toFixed(2);
+    draw(compute(), model);
+  }
+  ['model', 'T', 'wtype', 'scale', 'fb', 'lscale'].forEach(id => $(id).addEventListener('input', update));
+  $('reseed').addEventListener('click', () => { seed++; update(); });
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

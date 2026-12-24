@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>② 谱半径和范数：为什么 ρ &lt; 1 也会先变大</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  svg text { font-size: 11px; fill: var(--muted); }
+  .chart { overflow-x: auto; }
+  .kv { display: inline-block; min-width: 48px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 4 章目录</a>
+  <a href="1-gradient-flow.html">① 梯度沿时间往回走</a>
+  <a href="2-spectral.html" class="cur">② 谱半径和范数</a>
+  <a href="3-lstm-poem.html">③ LSTM 逐字生成</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-rnn">本章正文</a>
+</nav>
+
+<h1>② 谱半径和范数：为什么 ρ &lt; 1 也会先变大</h1>
+<p class="lead">去掉 tanh，梯度沿时间往回走 <span class="math">m</span> 步就是乘 <span class="math">W<sup>m</sup></span>（正文 4.5.1）。常听到的说法是“谱半径小于 1 就会衰减”。这只在 <span class="math">m → ∞</span> 时对；有限步里要看范数。这一页用一个 2×2 的矩阵把差别画出来。</p>
+
+<p style="text-align:center"><span class="math">W = [[ρ, κ], [0, ρ]] = ρI + N</span>，<span class="math">N<sup>2</sup> = 0</span>，所以 <span class="math">W<sup>m</sup> = [[ρ<sup>m</sup>, mκρ<sup>m−1</sup>], [0, ρ<sup>m</sup>]]</span>。</p>
+<p>两个特征值都是 <span class="math">ρ</span>，谱半径就是 <span class="math">ρ</span>。<span class="math">κ = 0</span> 时 <span class="math">W</span> 是正规矩阵（对角阵），<span class="math">‖W<sup>m</sup>‖ = ρ<sup>m</sup></span>；<span class="math">κ</span> 越大越“不正规”。</p>
+
+<div class="controls">
+  <label>谱半径 ρ <input type="range" id="rho" min="0.5" max="1.1" step="0.005" value="0.95"> <span id="rhoVal" class="mono kv"></span></label>
+  <label>非正规的程度 κ <input type="range" id="kappa" min="0" max="5" step="0.05" value="1"> <span id="kappaVal" class="mono kv"></span></label>
+  <label>画到 m = <input type="range" id="M" min="20" max="400" step="10" value="200"> <span id="MVal" class="mono kv"></span></label>
+</div>
+<div class="chart"><svg id="plot" height="320"></svg></div>
+<p class="small muted"><span class="legend" style="background:#0969da"></span>‖W<sup>m</sup>‖（谱范数，2×2 有闭式）<span class="legend" style="background:#bf8700"></span>下界 ρ<sup>m</sup><span class="legend" style="background:#8c959f"></span>上界 ‖W‖<sup>m</sup>。纵轴是对数刻度。</p>
+<div class="note" id="verdict"></div>
+
+<h2>三个事实（正文 4.5.1）</h2>
+<ol>
+  <li><b>上界</b> <span class="math">‖W<sup>m</sup>‖ ≤ ‖W‖<sup>m</sup></span>：谱范数满足 <span class="math">‖AB‖ ≤ ‖A‖‖B‖</span>。</li>
+  <li><b>下界</b> <span class="math">‖W<sup>m</sup>‖ ≥ ρ<sup>m</sup></span>：取特征向量 <span class="math">Wv = λv</span>，则 <span class="math">W<sup>m</sup>v = λ<sup>m</sup>v</span>。</li>
+  <li><b>极限</b> <span class="math">‖W<sup>m</sup>‖<sup>1/m</sup> → ρ</span>（Gelfand 公式）：从 Jordan 形看，<span class="math">W<sup>m</sup></span> 的元素是 <span class="math">ρ<sup>m</sup></span> 乘一个关于 <span class="math">m</span> 的多项式，开 <span class="math">m</span> 次方后多项式的影响消失。这里多项式就是右上角的 <span class="math">mκ/ρ</span>。</li>
+</ol>
+<p>右上角 <span class="math">mκρ<sup>m−1</sup></span> 对 <span class="math">m</span> 求导，在 <span class="math">m ≈ 1/ln(1/ρ)</span> 处最大。<span class="math">ρ = 0.95</span> 时大约是 <span class="math">m = 19.5</span>。</p>
+<div class="note">
+<p>可以试的：</p>
+<ul>
+  <li>把 κ 拉到 0：蓝线和橙线重合，正规矩阵的范数就是谱半径。</li>
+  <li>ρ = 0.95，κ 从 1 拉到 5：蓝线的峰越来越高，可以到三十多倍，ρ 却一点没变。</li>
+  <li>ρ 拉过 1：蓝线最终一定往上走（下界 ρ<sup>m</sup> 也往上）。</li>
+</ul>
+<p>回到 RNN：反向传播乘的是 <span class="math">(D<sub>i</sub>W)<sup>⊤</sup></span>，判断会不会爆炸，要看范数而不是谱半径。<a href="1-gradient-flow.html">① 页</a>选“线性 RNN、高斯矩阵”就能看到一个 32 维的例子。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 4 章 · 正文 4.5.1 · 同样的数在 <code>code/04-rnn/rnn_numpy.py</code>（实验一）</footer>
+</main>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  // 2×2 矩阵的谱范数：σ_max² = (‖A‖_F² + √(‖A‖_F⁴ − 4 det²)) / 2
+  function spec2(a, b, c, d) {
+    const f = a * a + b * b + c * c + d * d, det = a * d - b * c;
+    return Math.sqrt((f + Math.sqrt(Math.max(0, f * f - 4 * det * det))) / 2);
+  }
+  // 对数形式：log‖W^m‖，W^m = [[ρ^m, mκρ^{m−1}], [0, ρ^m]] = ρ^{m−1}·[[ρ, mκ], [0, ρ]]
+  function logNormPow(rho, kappa, m) {
+    if (m === 0) return 0;
+    return (m - 1) * Math.log(rho) + Math.log(spec2(rho, m * kappa, 0, rho));
+  }
+  function update() {
+    const rho = +$('rho').value, kappa = +$('kappa').value, M = +$('M').value;
+    $('rhoVal').textContent = rho.toFixed(3); $('kappaVal').textContent = kappa.toFixed(2); $('MVal').textContent = M;
+    const nW = spec2(rho, kappa, 0, rho);
+    const ms = [], main = [], lower = [], upper = [];
+    for (let m = 0; m <= M; m++) { ms.push(m); main.push(logNormPow(rho, kappa, m)); lower.push(m * Math.log(rho)); upper.push(m * Math.log(nW)); }
+    const all = main.concat(lower).map(v => v / Math.LN10);
+    let lo = Math.floor(Math.min(...all) - 0.3), hi = Math.ceil(Math.max(...main.map(v => v / Math.LN10)) + 0.5);
+    lo = Math.max(lo, -12); hi = Math.min(Math.max(hi, 1), 12);
+    const svg = $('plot');
+    const Wd = Math.max(560, Math.min(920, svg.parentElement.clientWidth || 900)), Ht = 320;
+    svg.setAttribute('width', Wd);
+    const padL = 50, padR = 16, padT = 12, padB = 34;
+    const X = m => padL + m / M * (Wd - padL - padR);
+    const Y = l => { const v = Math.max(lo, Math.min(hi, l / Math.LN10)); return padT + (hi - v) / (hi - lo) * (Ht - padT - padB); };
+    let s = '';
+    const step = Math.max(1, Math.ceil((hi - lo) / 8));
+    for (let e = lo; e <= hi; e += step) {
+      const y = Y(e * Math.LN10);
+      s += '<line x1="' + padL + '" x2="' + (Wd - padR) + '" y1="' + y + '" y2="' + y + '" stroke="' + (e === 0 ? '#8c959f' : '#eaeef2') + '"/>';
+      s += '<text x="' + (padL - 6) + '" y="' + (y + 4) + '" text-anchor="end">10^' + e + '</text>';
+    }
+    for (let k = 0; k <= 5; k++) { const m = Math.round(M * k / 5); s += '<text x="' + X(m) + '" y="' + (Ht - 14) + '" text-anchor="middle">' + m + '</text>'; }
+    s += '<text x="' + ((padL + Wd) / 2) + '" y="' + Ht + '" text-anchor="middle">m</text>';
+    const path = (arr, color, dash) => '<path d="' + arr.map((v, i) => (i ? 'L' : 'M') + X(ms[i]).toFixed(1) + ',' + Y(v).toFixed(1)).join('') + '" fill="none" stroke="' + color + '" stroke-width="2"' + (dash ? ' stroke-dasharray="5 4"' : '') + '/>';
+    s += path(upper, '#8c959f', true) + path(lower, '#bf8700', true) + path(main, '#0969da', false);
+    svg.innerHTML = s;
+    let best = 0;
+    main.forEach((v, i) => { if (v > main[best]) best = i; });
+    const peak = Math.exp(main[best]);
+    let below = -1;
+    for (let m = 1; m <= M; m++) if (main[m] < 0 && main.slice(m).every(v => v < 0)) { below = m; break; }
+    let msg = '‖W‖ = <b>' + nW.toFixed(3) + '</b>，谱半径 ρ = <b>' + rho.toFixed(3) + '</b>。';
+    if (rho < 1) {
+      msg += best > 0 ? '‖W<sup>m</sup>‖ 在 m = <b>' + best + '</b> 时最大，是 <b>' + peak.toFixed(2) + '</b>；' : '‖W<sup>m</sup>‖ 从一开始就在变小；';
+      msg += below > 0 ? '从 m = <b>' + below + '</b> 起一直小于 1。' : '在 m ≤ ' + M + ' 的范围里还没降到 1 以下。';
+    } else {
+      msg += '<span class="bad">ρ ≥ 1，‖W<sup>m</sup>‖ ≥ ρ<sup>m</sup>，不会衰减。</span>';
+    }
+    $('verdict').innerHTML = msg;
+  }
+  ['rho', 'kappa', 'M'].forEach(id => $(id).addEventListener('input', update));
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

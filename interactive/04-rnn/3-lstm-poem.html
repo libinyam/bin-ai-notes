@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>③ LSTM：一个字一个字往下写</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  .out { font-size: 22px; line-height: 2; letter-spacing: 1px; min-height: 48px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; word-break: break-all; }
+  .out span { padding: 1px 2px; border-radius: 4px; cursor: pointer; }
+  .out span.prompt { color: var(--muted); }
+  .out span.gen { background: #fff1f0; }
+  .out span.sel { outline: 2px solid var(--hot); }
+  .dist { display: grid; grid-template-columns: 34px 1fr 64px; gap: 3px 10px; align-items: center; font-size: 14px; max-width: 560px; }
+  .dist .ch { font-size: 18px; text-align: center; border-radius: 4px; }
+  .dist .ch.pick { background: var(--hot); color: #fff; }
+  .dist .track { height: 14px; background: var(--soft); border-radius: 3px; position: relative; }
+  .dist .track div { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+  .dist .num { font-family: Consolas, Menlo, monospace; font-size: 12px; text-align: right; }
+  .hm-scroll { overflow-x: auto; }
+  canvas { image-rendering: pixelated; border: 1px solid var(--line); }
+  .chars { display: flex; font-size: 13px; color: var(--muted); }
+  .chars span { width: 14px; text-align: center; flex: none; }
+  input#prompt { font: inherit; font-size: 16px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; width: 160px; }
+  .warn { color: var(--hot); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 4 章目录</a>
+  <a href="1-gradient-flow.html">① 梯度沿时间往回走</a>
+  <a href="2-spectral.html">② 谱半径和范数</a>
+  <a href="3-lstm-poem.html" class="cur">③ LSTM 逐字生成</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-rnn">本章正文</a>
+</nav>
+
+<h1>③ LSTM：一个字一个字往下写</h1>
+<p class="lead">这是一个真的训练过的 LSTM：嵌入 32 维、隐藏 96 维，一共 83,076 个参数，只读过 20 首五言绝句，用 numpy 训练了一分钟左右（正文 4.9.1）。代码在 <code>code/04-rnn/rnn_numpy.py</code>，这一页用它导出的权重，在你的浏览器里直接算。</p>
+<p>和第 5 章的小 GPT 不同，LSTM 不回头看前面的字。它每读一个字只更新一次状态 <span class="math">(h, c)</span>，下一个字的概率只由当前的 <span class="math">h</span> 决定。前面读过的一切，都得装在这 96 + 96 个数里。</p>
+
+<div class="controls">
+  <label>开头 <input id="prompt" value="床前"></label>
+  <button id="stepBtn">下一个字</button>
+  <button id="runBtn">写完这一首</button>
+  <button id="resetBtn">重来</button>
+  <label>温度 <input type="range" id="temp" min="0" max="2" step="0.05" value="0"> <span id="tempVal" class="mono"></span></label>
+</div>
+<div id="warn" class="warn"></div>
+<div id="out" class="out"></div>
+<p class="small muted">灰色是你给的开头，红底是它写的字。点任意一个字，下面显示读完这个字以后，它对下一个字的概率分布。温度 0 表示每次取概率最大的字。</p>
+
+<h3 id="distTitle">下一个字的概率</h3>
+<div id="dist" class="dist"></div>
+
+<h2>它的记忆：每一步的细胞状态和遗忘门</h2>
+<p>每一列是读完一个字之后的状态，每一行是 96 维里的一维。上面是细胞状态 <span class="math">c<sub>t</sub></span>（红正蓝负），下面是遗忘门 <span class="math">f<sub>t</sub></span>（越黑越接近 1，表示“旧的记忆全留着”）。</p>
+<div class="hm-scroll">
+  <div class="chars" id="charsC"></div>
+  <canvas id="cmap"></canvas>
+  <div class="chars" id="charsF"></div>
+  <canvas id="fmap"></canvas>
+</div>
+<div class="note small" id="fnote"></div>
+
+<h2>几点说明</h2>
+<div class="note">
+<p><b>它为什么也只会背诗。</b>训练数据只有 501 个字符，参数有八万多个，最省事的办法就是背。开头给“日暮”试试：它和第 5 章的小 GPT 犯同一个错，接成《宿建德江》的第二句。区分两种“日暮”要靠前面那个换行，它没用好。</p>
+<p><b>和小 GPT 比。</b>小 GPT 每生成一个字都要回头看前面所有的字（最多 32 个），要存的东西随长度增长；LSTM 只存一个固定大小的状态。代价是：前面的信息有没有留住，全看状态里装下了什么（正文 4.10）。</p>
+<p><b>遗忘门。</b>看下面那张图。在整份训练文本上，这个模型的遗忘门中位数约 0.8，大约四成的值大于 0.9，也有约 7% 小于 0.1：它并没有把门都开到接近 1，而是有的维度留得久、有的维度很快就忘。这个任务要记的东西不超过一首诗（24 个字），用不着记得太远。要看门真正派上用场的情形，见正文 4.9.2 “记住开头那个字”。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 4 章 · 正文 4.7、4.9 · 代码 <code>code/04-rnn/rnn_numpy.py</code></footer>
+</main>
+<script src="lstm_weights.js"></script>
+<script src="rnn.js"></script>
+<script>
+(function () {
+  'use strict';
+  const L = window.RNNLIB;
+  const M = L.loadLSTM(window.LSTM_WEIGHTS);
+  const SEP = M.sep, H = M.cfg.H;
+  const $ = id => document.getElementById(id);
+  const show = c => (c === SEP ? '⏎' : c);
+
+  let ids = [], promptLen = 0, states = [], sel = -1, done = false, seed = 1;
+
+  function rand() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+
+  function readPrompt() {
+    const chars = [...$('prompt').value].filter(c => c.trim() !== '');
+    const bad = [...new Set(chars.filter(c => !(c in M.stoi)))];
+    $('warn').textContent = bad.length ? '词表里没有这些字，已经跳过：' + bad.join(' ') + '（它只认识那 20 首诗里出现过的 260 个字符）' : '';
+    return chars.filter(c => c in M.stoi);
+  }
+  function reset() {
+    ids = [M.stoi[SEP]].concat(readPrompt().map(c => M.stoi[c]));
+    promptLen = ids.length;
+    states = [];
+    let st = L.zeroState(M);
+    for (const id of ids) { st = L.lstmModelStep(M, id, st); states.push(st); }
+    sel = ids.length - 1; done = false;
+    render();
+  }
+  function step() {
+    if (done) return;
+    const st = states[states.length - 1];
+    const y = L.logits(M, st.h);
+    const temp = +$('temp').value;
+    let nxt;
+    if (temp === 0) { nxt = 0; for (let i = 1; i < y.length; i++) if (y[i] > y[nxt]) nxt = i; }
+    else { const p = L.softmax(y, temp); let u = rand(), acc = 0; nxt = p.length - 1; for (let i = 0; i < p.length; i++) { acc += p[i]; if (u < acc) { nxt = i; break; } } }
+    ids.push(nxt);
+    states.push(L.lstmModelStep(M, nxt, st));
+    sel = ids.length - 1;
+    if (M.vocab[nxt] === SEP || ids.length > 60) done = true;
+  }
+  function render() {
+    $('out').innerHTML = ids.map((id, k) => {
+      if (k === 0) return '';
+      const cls = (k < promptLen ? 'prompt' : 'gen') + (k === sel ? ' sel' : '');
+      return '<span class="' + cls + '" data-k="' + k + '">' + show(M.vocab[id]) + '</span>';
+    }).join('');
+    $('out').querySelectorAll('span').forEach(s => s.addEventListener('click', () => { sel = +s.dataset.k; render(); }));
+    // 概率分布：读完第 sel 个字以后
+    const st = states[sel];
+    const p = L.softmax(L.logits(M, st.h), 1);
+    const order = [...p.keys()].sort((a, b) => p[b] - p[a]).slice(0, 8);
+    const nextId = sel + 1 < ids.length ? ids[sel + 1] : -1;
+    $('distTitle').textContent = '读完“' + show(M.vocab[ids[sel]]) + '”之后，下一个字的概率（前 8 名）';
+    $('dist').innerHTML = order.map(i => '<div class="ch' + (i === nextId ? ' pick' : '') + '">' + show(M.vocab[i]) + '</div><div class="track"><div style="width:' + (100 * p[i]).toFixed(1) + '%"></div></div><div class="num">' + (100 * p[i]).toFixed(1) + '%</div>').join('');
+    drawMaps();
+  }
+  function drawMaps() {
+    const T = states.length, cw = 14, ch = 3;
+    const chars = ids.map(id => '<span>' + show(M.vocab[id]) + '</span>').join('');
+    $('charsC').innerHTML = chars; $('charsF').innerHTML = chars;
+    for (const [cid, key] of [['cmap', 'c'], ['fmap', 'f']]) {
+      const cv = $(cid);
+      cv.width = T * cw; cv.height = H * ch;
+      const g = cv.getContext('2d');
+      for (let t = 0; t < T; t++) {
+        const v = states[t][key];
+        for (let j = 0; j < H; j++) {
+          let col;
+          if (key === 'c') {
+            const a = Math.max(-1, Math.min(1, v[j] / 2));
+            col = a >= 0 ? 'rgb(255,' + Math.round(255 * (1 - a)) + ',' + Math.round(255 * (1 - a)) + ')' : 'rgb(' + Math.round(255 * (1 + a)) + ',' + Math.round(255 * (1 + a)) + ',255)';
+          } else {
+            const q = Math.round(255 * (1 - v[j]));
+            col = 'rgb(' + q + ',' + q + ',' + q + ')';
+          }
+          g.fillStyle = col;
+          g.fillRect(t * cw, j * ch, cw, ch);
+        }
+        if (t === sel) { g.strokeStyle = '#cf222e'; g.lineWidth = 2; g.strokeRect(t * cw + 1, 1, cw - 2, H * ch - 2); }
+      }
+    }
+    let s = 0, n = 0;
+    for (const st of states) for (const v of st.f) { s += v; n++; }
+    const fsel = states[sel].f, hi = fsel.filter(v => v > 0.9).length;
+    $('fnote').innerHTML = '这一段里遗忘门的平均值是 <b>' + (s / n).toFixed(2) + '</b>。读完“' + show(M.vocab[ids[sel]]) + '”这一步，96 维里有 <b>' + hi + '</b> 维的遗忘门大于 0.9。';
+  }
+  $('stepBtn').addEventListener('click', () => { step(); render(); });
+  $('runBtn').addEventListener('click', () => { let k = 0; while (!done && k++ < 60) step(); render(); });
+  $('resetBtn').addEventListener('click', reset);
+  $('prompt').addEventListener('change', reset);
+  $('temp').addEventListener('input', () => { $('tempVal').textContent = (+$('temp').value).toFixed(2); });
+  $('tempVal').textContent = '0.00';
+  reset();
+  window.LSTM_PAGE = { M, run: (prompt) => { $('prompt').value = prompt; reset(); let k = 0; while (!done && k++ < 60) step(); render(); return ids.slice(1).map(i => M.vocab[i]).join(''); } };
+})();
+</script>
+</body>
+</html>

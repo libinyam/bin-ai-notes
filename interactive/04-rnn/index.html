@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 4 章 循环神经网络 · 交互演示</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>第 4 章 · 循环神经网络：交互演示</h1>
+<p class="lead">按正文的顺序排：先看梯度沿时间往回传时怎么消失或爆炸，再看谱半径和范数的区别，最后玩一个真的训练过的 LSTM。</p>
+<table class="t" style="width:100%">
+  <tr><th style="width:24%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
+  <tr><td style="text-align:left"><a href="1-gradient-flow.html">① 梯度沿时间往回走</a></td>
+      <td style="text-align:left">第 t 步的损失传回第 k 步还剩多少；为什么普通 RNN 的窗口这么窄；LSTM 的细胞直通路和遗忘门偏置管什么用。（4.3–4.7）</td>
+      <td style="text-align:left">换单元（tanh RNN、线性 RNN、LSTM），拖 ‖W‖、遗忘门偏置和序列长度，看 ‖∂h<sub>T</sub>/∂h<sub>T−m</sub>‖ 和上下界。</td></tr>
+  <tr><td style="text-align:left"><a href="2-spectral.html">② 谱半径和范数</a></td>
+      <td style="text-align:left">为什么“谱半径小于 1”还会让梯度先变大；ρ<sup>m</sup> ≤ ‖W<sup>m</sup>‖ ≤ ‖W‖<sup>m</sup> 和 Gelfand 公式。（4.5.1）</td>
+      <td style="text-align:left">拖 ρ 和非正规的程度 κ，看 ‖W<sup>m</sup>‖ 的峰有多高、什么时候降到 1 以下。</td></tr>
+  <tr><td style="text-align:left"><a href="3-lstm-poem.html">③ LSTM 逐字生成</a></td>
+      <td style="text-align:left">一个真的训练过的 LSTM（83,076 个参数，读过 20 首唐诗）怎么逐字生成；它的细胞状态和遗忘门长什么样。（4.7、4.9）</td>
+      <td style="text-align:left">给开头让它写诗；调温度；点一个字看下一个字的概率；看每一步 96 维的细胞状态和遗忘门。</td></tr>
+</table>
+<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，下载仓库后双击就能在浏览器里打开。计算和 <code>code/04-rnn/rnn_numpy.py</code> 用的是同一套式子；③ 页的生成结果和 Python 逐字相同。</p>
+<footer>《Bin 的 AI 学习笔记》第 4 章 · <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-rnn">本章正文</a></footer>
+</main>
+</body>
+</html>
