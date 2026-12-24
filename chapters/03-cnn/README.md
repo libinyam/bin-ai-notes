@@ -404,7 +404,7 @@ L = -\log p_y .
 \frac{\partial p_k}{\partial z_j} = p_k(\delta_{kj} - p_j),\qquad\text{写成矩阵：}\quad J = \frac{\partial p}{\partial z} = \mathrm{diag}(p) - p p^\top \in\mathbb{R}^{K\times K}.
 ```
 
-$`J`$ 是对称矩阵。第 4 章的注意力里还会用到它。
+$`J`$ 是对称矩阵。第 5 章的注意力里还会用到它。
 
 **第三步：交叉熵的梯度。** $`L = -\log p_y = -z_y + \mathrm{LSE}(z)`$，两项分别求偏导：
 
@@ -425,7 +425,7 @@ $`e_y`$ 是第 $`y`$ 个分量为 1 的 one-hot 向量。两种算法结果相�
 **两个顺带的事实。**
 
 - **平移不变。** $`\mathrm{softmax}(z + c\mathbf 1) = \mathrm{softmax}(z)`$，因为分子分母都多了一个因子 $`e^c`$。所以计算时可以先减去 $`\max_m z_m`$，结果不变，指数也不会溢出。
-- **梯度的分量和为 0。** $`\sum_j (p_j - \delta_{yj}) = 1 - 1 = 0`$。这不是巧合：$`L`$ 沿着 $`\mathbf 1`$ 方向不变，所以 $`0 = \frac{d}{dc}L(z + c\mathbf 1)\big|_{c=0} = \langle \bar z, \mathbf 1\rangle`$。函数沿某个方向不变，梯度就和这个方向正交。第 4 章的 LayerNorm 会再碰到这件事。
+- **梯度的分量和为 0。** $`\sum_j (p_j - \delta_{yj}) = 1 - 1 = 0`$。这不是巧合：$`L`$ 沿着 $`\mathbf 1`$ 方向不变，所以 $`0 = \frac{d}{dc}L(z + c\mathbf 1)\big|_{c=0} = \langle \bar z, \mathbf 1\rangle`$。函数沿某个方向不变，梯度就和这个方向正交。第 5 章的 LayerNorm 会再碰到这件事。
 
 ---
 

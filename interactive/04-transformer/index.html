@@ -2,35 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>第 4 章 注意力与 Transformer · 交互演示</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<title>页面已搬到第 5 章</title>
+<meta http-equiv="refresh" content="0; url=../05-transformer/index.html">
+<link rel="canonical" href="../05-transformer/index.html">
+<script>location.replace("../05-transformer/index.html" + location.search + location.hash);</script>
 </head>
 <body>
-<main>
-<h1>第 4 章 · 注意力与 Transformer：交互演示</h1>
-<p class="lead">按正文的顺序排：先看 RNN 为什么不够用，再把注意力、位置编码、一个完整的 Transformer 块拆开看，最后玩一个真的训练过的小 GPT。</p>
-<table class="t" style="width:100%">
-  <tr><th style="width:24%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
-  <tr><td style="text-align:left"><a href="0-bottleneck.html">⓪ 瓶颈：把一整句话压进一个向量</a></td>
-      <td style="text-align:left">RNN 只交出最后一个状态，为什么句子一长就装不下；“总共能找回的词数不超过 d”是怎么来的。（4.1）</td>
-      <td style="text-align:left">拖句子长度、状态维数、衰减和存储误差，看原句能找回多少、最早的词先丢。</td></tr>
-  <tr><td style="text-align:left"><a href="1-attention.html">① 注意力：一个词在看谁</a></td>
-      <td style="text-align:left">自注意力的权重 softmax(q·k / τ) 是怎么一步步算出来的；为什么除以 √d；输出为什么是加权平均。（4.3–4.5、4.10）</td>
-      <td style="text-align:left">点一个词看它对每个词的权重和算式；拖温度；改 W<sub>Q</sub>、W<sub>K</sub> 或换成随机矩阵；打开因果掩码看整张表。</td></tr>
-  <tr><td style="text-align:left"><a href="2-positional.html">② 位置编码：告诉模型谁在前谁在后</a></td>
-      <td style="text-align:left">为什么自注意力分不清“我喝汤”和“汤喝我”；正弦位置编码为什么能让“往后挪 k 位”变成一个旋转。（4.7）</td>
-      <td style="text-align:left">看位置编码的热力图；拖位置和偏移量，看每只“钟”怎么转；看两个位置的点积只和距离有关。</td></tr>
-  <tr><td style="text-align:left"><a href="3-block.html">③ Transformer 块：每一步的形状和参数</a></td>
-      <td style="text-align:left">一个块里每一步的形状、参数和计算量；GPT-2、GPT-3 的参数都在哪；句子变长时谁的计算量涨得快。（4.6、4.8、4.9）</td>
-      <td style="text-align:left">换成不同模型的尺寸；改头数看参数变不变；拖句子长度看注意力表什么时候占大头；改一组数看 LayerNorm 做了什么。</td></tr>
-  <tr><td style="text-align:left"><a href="4-gpt.html">④ GPT：一个字一个字往下写</a></td>
-      <td style="text-align:left">一个真的训练过的小 GPT（83,012 个参数，读过 20 首唐诗）怎么逐字生成；训练时为什么一段话就是很多道题。（4.10–4.12）</td>
-      <td style="text-align:left">给开头让它写诗；调温度和 top-k；点一个字看当时的概率分布；看每层每个头的注意力表。</td></tr>
-</table>
-<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，下载仓库后双击就能在浏览器里打开。数值和 <code>code/04-transformer/</code> 下的三个 numpy 脚本一致。</p>
-<footer>《Bin 的 AI 学习笔记》第 4 章 · <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/04-transformer">本章正文</a></footer>
-</main>
+<p>加了 RNN 一章以后，注意力与 Transformer 变成了第 5 章，这个页面搬到了 <a href="../05-transformer/index.html">../05-transformer/index.html</a>。</p>
 </body>
 </html>

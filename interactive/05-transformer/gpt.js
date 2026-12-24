@@ -1,4 +1,4 @@
-// 第 4 章网页 ④ 用的小 GPT 前向计算。和 code/04-transformer/mini_gpt_numpy.py 的 forward 一模一样，
+// 第 5 章网页 ④ 用的小 GPT 前向计算。和 code/05-transformer/mini_gpt_numpy.py 的 forward 一模一样，
 // 权重来自 gpt_weights.js（那个脚本 --export 生成）。
 (function (root) {
   'use strict';

@@ -1,4 +1,4 @@
-// 第 4 章网页 ⓪ ② ③ 共用的计算。和 code/04-transformer/transformer_numpy.py 的同名函数算的是同一套数。
+// 第 5 章网页 ⓪ ② ③ 共用的计算。和 code/05-transformer/transformer_numpy.py 的同名函数算的是同一套数。
 (function (root) {
   'use strict';
 
@@ -30,7 +30,7 @@
     return y;
   }
 
-  // ---- 4.1 瓶颈 ----
+  // ---- 5.1 瓶颈 ----
   function bottleneckSetup(d, seed) {
     const r = lcg(seed);
     const G = Array.from({ length: d }, () => Array.from({ length: d }, () => randn(r)));
@@ -76,7 +76,7 @@
     return { cols, r, x, xhat };
   }
 
-  // ---- 4.7 位置编码 ----
+  // ---- 5.7 位置编码 ----
   function freqs(d) { return Array.from({ length: d / 2 }, (_, i) => 1 / Math.pow(10000, (2 * i) / d)); }
   function pe(pos, d) {
     const out = new Array(d);
@@ -94,7 +94,7 @@
     return out;
   }
 
-  // ---- 4.8 参数量和乘法次数（和 transformer_numpy.py 的 block_params / gpt_params / mult_counts 一样）----
+  // ---- 5.8 参数量和乘法次数（和 transformer_numpy.py 的 block_params / gpt_params / mult_counts 一样）----
   function blockParams(d, dff) { return 4 * d * d + 4 * d + (d * dff + dff + dff * d + d) + 4 * d; }
   function gptParams(V, ctx, d, L, dff) { return V * d + ctx * d + L * blockParams(d, dff) + 2 * d; }
   function multCounts(n, d, dff) { return { table: 2 * n * n * d, linear: 4 * n * d * d + 2 * n * d * dff }; }

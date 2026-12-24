@@ -1,4 +1,4 @@
-"""第 4 章配套代码（二）：瓶颈、位置编码、多头注意力、一个完整的 Transformer 块。
+"""第 5 章配套代码（二）：瓶颈、位置编码、多头注意力、一个完整的 Transformer 块。
 只依赖 numpy，带数值自检。网页 ⓪ 瓶颈、② 位置编码、③ Transformer 块用的公式和这里一样。
 
 运行：python transformer_numpy.py
@@ -27,7 +27,7 @@ def randn(r):
 
 
 # ---------------------------------------------------------------------------
-# 4.1 瓶颈：一个线性 RNN 把 n 个数压进 d 维状态
+# 5.1 瓶颈：一个线性 RNN 把 n 个数压进 d 维状态
 # ---------------------------------------------------------------------------
 def bottleneck_setup(d, seed=7):
     """A = rho * Q（Q 是正交矩阵，Gram–Schmidt 得到），b 是单位向量。"""
@@ -76,7 +76,7 @@ def bottleneck_demo(n, d, rho, sigma, seed=7):
 
 
 # ---------------------------------------------------------------------------
-# 4.4 / 4.5 / 4.6 注意力和多头
+# 5.4 / 5.5 / 5.6 注意力和多头
 # ---------------------------------------------------------------------------
 def softmax(z, axis=-1):
     z = z - np.max(z, axis=axis, keepdims=True)
@@ -115,7 +115,7 @@ def multi_head(X, WQ, WK, WV, WO, h, causal=False):
 
 
 # ---------------------------------------------------------------------------
-# 4.7 位置编码
+# 5.7 位置编码
 # ---------------------------------------------------------------------------
 def sinusoid_pe(n, d):
     """原论文的正弦位置编码：PE[pos, 2i] = sin(pos * w_i)，PE[pos, 2i+1] = cos(pos * w_i)，
@@ -140,7 +140,7 @@ def shift_matrix(k, d):
 
 
 # ---------------------------------------------------------------------------
-# 4.8 Transformer 块（GPT-2 以后常用的 Pre-LN 写法）
+# 5.8 Transformer 块（GPT-2 以后常用的 Pre-LN 写法）
 # ---------------------------------------------------------------------------
 def layer_norm(x, g, b, eps=1e-5):
     """每个词（每一行）自己减均值、除标准差，再乘 g 加 b。词和词之间不混。"""
@@ -221,7 +221,7 @@ def main():
 
     np.set_printoptions(precision=3, suppress=True)
 
-    print("== 4.1 瓶颈：线性 RNN 把 n 个数压进 d 维 ==")
+    print("== 5.1 瓶颈：线性 RNN 把 n 个数压进 d 维 ==")
     d = 8
     for n in [4, 8, 12, 24]:
         _, r = bottleneck(n, d, rho=0.9, sigma=0.05)
@@ -234,7 +234,7 @@ def main():
     _, r = bottleneck(30, 8, rho=0.9, sigma=0.05)
     check("有衰减时，越早的词越难找回（前 5 个的比例都小于最后 5 个）", r[:5].max() < r[-5:].min())
 
-    print("\n== 4.6 多头注意力 ==")
+    print("\n== 5.6 多头注意力 ==")
     rs = np.random.default_rng(1)
     n, d = 5, 8
     X = rs.normal(size=(n, d))
@@ -253,7 +253,7 @@ def main():
     check("每个头的注意力表每行和为 1", np.allclose(maps.sum(axis=2), 1))
     print(f"  参数量：h=1、2、4、8 时都是 4·d² = {4 * d * d}（只是切法不同）")
 
-    print("\n== 4.7 位置编码 ==")
+    print("\n== 5.7 位置编码 ==")
     d = 16
     P = sinusoid_pe(64, d)
     check("PE[pos+k] = R_k · PE[pos]，R_k 只和 k 有关", all(
@@ -274,7 +274,7 @@ def main():
     check("加了位置编码：打乱以后输出不再只是跟着打乱",
           not np.allclose(f(X[perm] + Pn), f(X + Pn)[perm]))
 
-    print("\n== 4.8 一个 Transformer 块 ==")
+    print("\n== 5.8 一个 Transformer 块 ==")
     n, d, h, d_ff = 5, 8, 2, 32
     p = init_block(d, h, d_ff)
     X = rs.normal(size=(n, d))

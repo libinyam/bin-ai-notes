@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>③ Transformer 块：每一步的形状和参数</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  .scroll { overflow-x: auto; }
+  #pipe td, #pipe th { white-space: nowrap; }
+  #pipe td.l { text-align: left; white-space: normal; min-width: 220px; }
+  #pipe tr.blk td { background: #f6f8fa; font-weight: 600; text-align: left; }
+  #pipe td.mono { font-size: 13px; }
+  .num input { width: 84px; }
+  .costbar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; max-width: 640px; border: 1px solid var(--line); }
+  .costbar div { height: 100%; }
+  .lnrow input { width: 56px; text-align: center; }
+  .lnrow .cellv { display: inline-block; width: 56px; text-align: center; font-family: Consolas, Menlo, monospace; font-size: 13px; }
+  .kv { display: inline-block; min-width: 80px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 5 章目录</a>
+  <a href="0-bottleneck.html">⓪ 瓶颈</a>
+  <a href="1-attention.html">① 注意力</a>
+  <a href="2-positional.html">② 位置编码</a>
+  <a href="3-block.html" class="cur">③ Transformer 块</a>
+  <a href="4-gpt.html">④ GPT 逐字生成</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/05-transformer">本章正文</a>
+</nav>
+
+<h1>③ Transformer 块：每一步的形状和参数</h1>
+<p class="lead">一个 Transformer 块 = 多头自注意力（词和词之间交换信息）+ 前馈网络（每个词自己加工），两处都套一层“LayerNorm + 残差”。这一页把一个块里每一步的形状、参数个数、乘法次数都列出来，可以换成真实模型的尺寸看看。</p>
+
+<div class="controls">
+  <label>换成 <select id="preset">
+    <option value="toy">本章 numpy 小例子</option>
+    <option value="mini">本章 ④ 的小 GPT</option>
+    <option value="gpt2" selected>GPT-2 small</option>
+    <option value="gpt3">GPT-3（175B）</option>
+  </select></label>
+</div>
+<div class="controls num">
+  <label>每个词的维数 d <input type="number" id="d" min="2"></label>
+  <label>头数 h <input type="number" id="h" min="1"></label>
+  <label>前馈中间层 d<sub>ff</sub> <input type="number" id="dff" min="1"></label>
+  <label>层数 L <input type="number" id="L" min="1"></label>
+  <label>词表 V <input type="number" id="V" min="2"></label>
+  <label>最长上下文 <input type="number" id="ctx" min="1"></label>
+  <label>这一次的句子长度 n <input type="number" id="n" min="1"></label>
+</div>
+<div id="warn" class="bad small"></div>
+
+<div class="scroll"><table class="t" id="pipe"></table></div>
+<p class="small muted">形状里 <span class="math">n</span> 是这一次输入的词数。参数个数按 GPT-2 的写法（Q/K/V/O 和前馈都有偏置，LayerNorm 每个有 2d 个参数，输出层和词嵌入共用同一个矩阵）。乘法次数只算矩阵乘法。</p>
+
+<div class="row">
+  <div class="panel"><span class="cap">一个块的参数</span><span class="big" id="pBlock"></span></div>
+  <div class="panel"><span class="cap">整个模型的参数</span><span class="big" id="pTotal"></span></div>
+  <div class="panel"><span class="cap">词嵌入和位置嵌入占</span><span class="big" id="pEmb"></span></div>
+</div>
+<div class="note" id="paramNote"></div>
+
+<h2>句子变长，谁的计算量涨得快</h2>
+<div class="controls">
+  <label>句子长度 n <input type="range" id="nlog" min="3" max="17" step="0.1"> <span id="nlogVal" class="mono kv"></span></label>
+</div>
+<div class="costbar"><div id="cbA" style="background:#cf222e"></div><div id="cbL" style="background:#0969da"></div></div>
+<p class="small"><span class="legend" style="background:#cf222e"></span>注意力表（<span class="math">QK<sup>⊤</sup></span> 和乘 <span class="math">V</span>）：<span id="cA" class="mono"></span>　<span class="legend" style="background:#0969da"></span>其余矩阵乘法（Q/K/V/O、前馈）：<span id="cL" class="mono"></span></p>
+<div class="note" id="costNote"></div>
+
+<h2>LayerNorm 做了什么</h2>
+<p>每个词自己的 <span class="math">d</span> 个数减去它们的平均值、除以标准差，再乘一组可学的 <span class="math">g</span>、加一组 <span class="math">c</span>（这里 <span class="math">g = 1, c = 0</span>）。改改下面的数看看：</p>
+<div class="lnrow" id="lnIn"></div>
+<div class="lnrow" id="lnOut" style="margin-top:6px"></div>
+<p class="small muted">上一行是输入，下一行是 LayerNorm 之后。把每个数都加 10：输出不变。把每个数都乘 3：输出也不变。它只保留“这几个数彼此之间的相对大小”。</p>
+
+<h2>为什么这样搭</h2>
+<div class="note">
+<p><b>残差。</b>每一步算的是 <span class="math">x ← x + F(x)</span>，<span class="math">F</span> 只需要学“在原来的基础上改一点”。反向传播时梯度可以顺着“+ x”那条路直接回到前面的层，几十层叠起来也训得动（和 ResNet 是同一个想法）。</p>
+<p><b>LayerNorm 放前面还是后面。</b>原论文把它放在残差相加之后（Post-LN：<span class="math">LN(x + F(x))</span>）；GPT-2 以后大多放在每个子层的输入（Pre-LN：<span class="math">x + F(LN(x))</span>），最后再加一个 LayerNorm。Xiong 等人 2020 年分析过，Pre-LN 训练更稳，不太依赖学习率预热。本页和本章代码都用 Pre-LN。</p>
+<p><b>为什么要叠很多层。</b>一层注意力里，每个词只能根据“自己原来是什么”去找别人。像“小狗追小猫，因为它饿了”，要先有一层把“饿”的信息混进“它”，下一层的“它”才能拿着“我是饿的那个”去找小狗。层数越多，能组合的关系越复杂。</p>
+<p><b>头数不改变参数量。</b><span class="math">W<sub>Q</sub>, W<sub>K</sub>, W<sub>V</sub>, W<sub>O</sub></span> 一共 <span class="math">4d<sup>2</sup></span> 个数，分成几个头只是怎么切的问题。改一下上面的 h 看看参数那一列。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 5 章 · 正文 5.6、5.8、5.9 · 参数公式和 <code>code/05-transformer/transformer_numpy.py</code> 的 <code>block_params</code>、<code>gpt_params</code> 一致</footer>
+</main>
+<script src="tf.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const PRESETS = {
+    toy: { d: 8, h: 2, dff: 32, L: 1, V: 10, ctx: 16, n: 5 },
+    mini: { d: 48, h: 4, dff: 192, L: 2, V: 260, ctx: 32, n: 32 },
+    gpt2: { d: 768, h: 12, dff: 3072, L: 12, V: 50257, ctx: 1024, n: 1024 },
+    gpt3: { d: 12288, h: 96, dff: 49152, L: 96, V: 50257, ctx: 2048, n: 2048 }
+  };
+  const KEYS = ['d', 'h', 'dff', 'L', 'V', 'ctx', 'n'];
+
+  function human(x) {
+    if (x >= 1e12) return (x / 1e12).toFixed(2) + ' 万亿';
+    if (x >= 1e8) return (x / 1e8).toFixed(2) + ' 亿';
+    if (x >= 1e4) return (x / 1e4).toFixed(1) + ' 万';
+    return String(x);
+  }
+  const comma = x => x.toLocaleString('en-US');
+
+  function setPreset() {
+    const p = PRESETS[$('preset').value];
+    KEYS.forEach(k => { $(k).value = p[k]; });
+    $('nlog').value = Math.log2(p.n);
+    update();
+  }
+
+  function get() {
+    const o = {};
+    KEYS.forEach(k => { o[k] = Math.max(1, Math.round(+$(k).value || 1)); });
+    return o;
+  }
+
+  function renderPipe(o) {
+    const { d, h, dff, L, V, ctx, n } = o;
+    const dh = d / h;
+    const rows = [];
+    const r = (step, what, shape, params, mults) => rows.push({ step, what, shape, params, mults });
+    r('输入', '查词嵌入表，加上位置嵌入', `${n} × ${d}`, V * d + ctx * d, 0);
+    rows.push({ blk: `一个 Transformer 块（下面这些重复 ${L} 次）` });
+    r('LayerNorm', '每个词各自标准化', `${n} × ${d}`, 2 * d, 0);
+    r('算 Q、K、V', '乘三个 d×d 矩阵（加偏置）', `3 个 ${n} × ${d}`, 3 * d * d + 3 * d, 3 * n * d * d);
+    r('切成多头', `每个头分到 d/h = ${Number.isInteger(dh) ? dh : dh.toFixed(2)} 维`, `${h} × ${n} × ${Number.isInteger(dh) ? dh : '?'}`, 0, 0);
+    r('注意力分数', 'QKᵀ / √(d/h)，每个头一张表', `${h} × ${n} × ${n}`, 0, n * n * d);
+    r('掩码 + softmax', '右上三角挡住，每行变成和为 1 的权重', `${h} × ${n} × ${n}`, 0, 0);
+    r('加权平均', '权重乘 V，各头拼回 d 维', `${n} × ${d}`, 0, n * n * d);
+    r('乘 W_O', '把各头的结果混在一起', `${n} × ${d}`, d * d + d, n * d * d);
+    r('残差', 'x ← x + 注意力输出', `${n} × ${d}`, 0, 0);
+    r('LayerNorm', '', `${n} × ${d}`, 2 * d, 0);
+    r('前馈：升维', `乘 d×d_ff，再过激活函数`, `${n} × ${dff}`, d * dff + dff, n * d * dff);
+    r('前馈：降维', '乘 d_ff×d', `${n} × ${d}`, dff * d + d, n * d * dff);
+    r('残差', 'x ← x + 前馈输出', `${n} × ${d}`, 0, 0);
+    rows.push({ blk: '所有块之后' });
+    r('LayerNorm', '', `${n} × ${d}`, 2 * d, 0);
+    r('输出层', '乘词嵌入矩阵的转置，得到每个词表项的分数', `${n} × ${V}`, 0, n * d * V);
+    let html = '<tr><th>步骤</th><th>做什么</th><th>形状</th><th>参数</th><th>乘法次数</th></tr>';
+    rows.forEach(x => {
+      if (x.blk) { html += `<tr class="blk"><td colspan="5">${x.blk}</td></tr>`; return; }
+      html += `<tr><td>${x.step}</td><td class="l">${x.what}</td><td class="mono">${x.shape}</td><td class="mono">${x.params ? comma(x.params) : '—'}</td><td class="mono">${x.mults ? human(x.mults) : '—'}</td></tr>`;
+    });
+    $('pipe').innerHTML = html;
+  }
+
+  function update() {
+    const o = get();
+    $('warn').textContent = o.d % o.h ? `d = ${o.d} 不能被 h = ${o.h} 整除，每个头的维数不是整数。真实模型都会选能整除的数。` : '';
+    renderPipe(o);
+    const pb = TF.blockParams(o.d, o.dff), pt = TF.gptParams(o.V, o.ctx, o.d, o.L, o.dff), pe = o.V * o.d + o.ctx * o.d;
+    $('pBlock').textContent = comma(pb);
+    $('pTotal').textContent = comma(pt);
+    $('pEmb').textContent = (pe / pt * 100).toFixed(1) + '%';
+    const preset = $('preset').value;
+    let note = `当 d_ff = 4d 时，一个块大约有 12d² 个参数（注意力 4d²，前馈 8d²），这里 12d² = ${comma(12 * o.d * o.d)}。`;
+    if (preset === 'gpt2' && pt === 124439808) note += ' GPT-2 small 公开的参数量就是 124,439,808（论文里写的是 117M，后来按这个结构数出来是 124M）。';
+    if (preset === 'gpt3') note += ' GPT-3 论文里这一档叫 175B，按这个公式算出来约 1746 亿，对得上。';
+    if (preset === 'mini') note += ' 本章 ④ 的小 GPT 稍有不同：输出层单独一个矩阵加偏置（不和词嵌入共用），Q/K/V/O 又没有偏置，所以实际是 83,012 个参数。';
+    $('paramNote').textContent = note;
+    updateCost();
+  }
+
+  function updateCost() {
+    const o = get();
+    const n = Math.round(Math.pow(2, +$('nlog').value));
+    $('nlogVal').textContent = comma(n);
+    const c = TF.multCounts(n, o.d, o.dff);
+    const tot = c.table + c.linear;
+    $('cbA').style.width = (c.table / tot * 100) + '%';
+    $('cbL').style.width = (c.linear / tot * 100) + '%';
+    $('cA').textContent = human(c.table);
+    $('cL').textContent = human(c.linear);
+    const star = 2 * o.d + o.dff;
+    $('costNote').textContent = `注意力表那部分是 2n²d，随 n 的平方长；其余是 n(4d² + 2d·d_ff)，随 n 线性长。两者在 n = 2d + d_ff = ${comma(star)} 时相等，再长就是注意力表占大头。注意力表本身有 h × n × n 个数要存：n = ${comma(n)} 时是 ${human(o.h * n * n)} 个。`;
+  }
+
+  // LayerNorm 小演示
+  const lnVals = [2, -1, 0.5, 3, -2, 1];
+  function renderLN() {
+    const box = $('lnIn');
+    box.innerHTML = '';
+    lnVals.forEach((v, i) => {
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = '0.5'; inp.value = v;
+      inp.oninput = () => { lnVals[i] = +inp.value || 0; renderLNOut(); };
+      box.appendChild(inp);
+      box.appendChild(document.createTextNode(' '));
+    });
+    renderLNOut();
+  }
+  function renderLNOut() {
+    const n = lnVals.length;
+    const mu = lnVals.reduce((a, b) => a + b, 0) / n;
+    const v = lnVals.reduce((a, b) => a + (b - mu) ** 2, 0) / n;
+    const out = lnVals.map(x => (x - mu) / Math.sqrt(v + 1e-5));
+    $('lnOut').innerHTML = out.map(x => `<span class="cellv">${x.toFixed(2)}</span>`).join(' ') +
+      `<span class="small muted">　（输入均值 ${mu.toFixed(2)}，标准差 ${Math.sqrt(v).toFixed(2)}）</span>`;
+  }
+
+  $('preset').onchange = setPreset;
+  KEYS.forEach(k => $(k).addEventListener('input', update));
+  $('nlog').addEventListener('input', updateCost);
+  renderLN();
+  setPreset();
+})();
+</script>
+</body>
+</html>

@@ -8,6 +8,8 @@
 - `code/`：能直接运行的例子。
 - `interactive/`：能在浏览器里点、拖、改数的交互演示（纯 HTML）。在线打开：<https://libinyam.github.io/bin-ai-notes/>，也可以下载仓库后双击打开。
 
+2026 年 12 月加了 RNN 一章（第 4 章），原来的第 4 章 Transformer 和后面各章的编号都加了一。旧的在线链接（`interactive/04-transformer/…`）会自动跳到新地址。
+
 ## 目录
 
 ### 上篇 · 原理
@@ -15,16 +17,17 @@
 1. [从感知机到多层网络](chapters/01-perceptron-mlp/)：万有逼近定理
 2. [反向传播](chapters/02-backprop/)：伴随与 VJP，手写一个小自动微分
 3. [卷积神经网络 CNN](chapters/03-cnn/)：卷积是被约束的线性映射；感受野与池化 · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/)
-4. [注意力与 Transformer](chapters/04-transformer/)：从 RNN 的瓶颈到自注意力，再到 GPT · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/04-transformer/)
-5. [大模型的训练与推理](chapters/05-llm-train-infer/)：预训练、KV cache、量化
+4. [循环神经网络 RNN](chapters/04-rnn/)：随时间反向传播（BPTT），梯度为什么消失或爆炸，LSTM 和 GRU · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/04-rnn/)
+5. [注意力与 Transformer](chapters/05-transformer/)：从 RNN 的瓶颈到自注意力，再到 GPT · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/05-transformer/)
+6. [大模型的训练与推理](chapters/06-llm-train-infer/)：预训练、KV cache、量化
 
 ### 下篇 · Agent
 
-6. [手写 agent 循环](chapters/06-agent-loop/)：模型、工具调用、停止条件，不用框架
-7. [上下文工程](chapters/07-context-engineering/)
-8. [评测与迭代](chapters/08-evals/)
-9. [多 agent 协作](chapters/09-multi-agent/)：分工、交接、失败处理
-10. [实战：讲义到讲解视频的多 agent 编排](chapters/10-capstone-lecture-to-video/)
+7. [手写 agent 循环](chapters/07-agent-loop/)：模型、工具调用、停止条件，不用框架
+8. [上下文工程](chapters/08-context-engineering/)
+9. [评测与迭代](chapters/09-evals/)
+10. [多 agent 协作](chapters/10-multi-agent/)：分工、交接、失败处理
+11. [实战：讲义到讲解视频的多 agent 编排](chapters/11-capstone-lecture-to-video/)
 
 ### 附录 · 参考
 
@@ -40,6 +43,7 @@
 
 | 章 | 正文 | 代码 | 交互演示 |
 |---|---|---|---|
-| 3 CNN | 完整走一遍（第二版） | ✓ | ✓ |
-| 4 Transformer | 初稿（4.1–4.14） | ✓（含 numpy 小 GPT） | ✓（⓪–④ 五页） |
+| 3 CNN | 完整走一遍，公式全部推导（第三版） | ✓（含推导核对脚本） | ✓ |
+| 4 RNN | 初稿（4.1–4.11），公式全部推导 | ✓（RNN、LSTM、GRU 手写反向 + 梯度检查） | ✓ |
+| 5 Transformer | 初稿（5.1–5.14），公式全部推导 | ✓（含 numpy 小 GPT、推导核对脚本） | ✓（⓪–④ 五页） |
 | 其他 | 待写 | | |

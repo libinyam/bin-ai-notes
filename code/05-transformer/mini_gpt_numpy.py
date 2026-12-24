@@ -1,11 +1,11 @@
-"""第 4 章配套代码（三）：只用 numpy 手写一个字符级的小 GPT，前向、反向都自己写。
+"""第 5 章配套代码（三）：只用 numpy 手写一个字符级的小 GPT，前向、反向都自己写。
 
 它在 20 首五言绝句上训练（都是唐诗，早已进入公有领域），从乱码学到能背诗。
 网页 ④ “GPT 逐字生成”用的就是这里训练出来的权重。
 
 运行：
     python mini_gpt_numpy.py              # 梯度检查 + 训练（约一两分钟）+ 生成
-    python mini_gpt_numpy.py --export     # 训练完把权重写进 interactive/04-transformer/gpt_weights.js
+    python mini_gpt_numpy.py --export     # 训练完把权重写进 interactive/05-transformer/gpt_weights.js
 
 结构（GPT-2 的 Pre-LN 写法，去掉了 dropout 和 Q/K/V 的偏置，激活函数用 ReLU）：
     词嵌入 + 位置嵌入 → [LayerNorm → 多头因果自注意力 → 残差 → LayerNorm → 前馈 → 残差] × L
@@ -320,7 +320,7 @@ def export_js(p, path):
                      "b64": base64.b64encode(v.astype("<f4").tobytes()).decode()}
     payload = {"config": CONFIG, "vocab": VOCAB, "sep": SEP, "params": arrays}
     with open(path, "w", encoding="utf-8") as f:
-        f.write("// 由 code/04-transformer/mini_gpt_numpy.py --export 生成，不要手改。\n")
+        f.write("// 由 code/05-transformer/mini_gpt_numpy.py --export 生成，不要手改。\n")
         f.write("// 权重用 float32 小端、base64 存放。\n")
         f.write("window.GPT_WEIGHTS = " + json.dumps(payload, ensure_ascii=False) + ";\n")
     return os.path.getsize(path)
@@ -378,7 +378,7 @@ def main():
 
     if "--export" in sys.argv:
         here = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(here, "..", "..", "interactive", "04-transformer", "gpt_weights.js")
+        path = os.path.join(here, "..", "..", "interactive", "05-transformer", "gpt_weights.js")
         size = export_js(p, os.path.normpath(path))
         print(f"\n已写出 {os.path.normpath(path)}（{size / 1024:.0f} KB）")
 

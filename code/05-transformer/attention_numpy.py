@@ -1,5 +1,5 @@
-"""第 4 章配套代码：用 numpy 手写缩放点积注意力、自注意力和因果掩码，带数值自检。
-和 interactive/04-transformer/1-attention.html 算的是同一套数。
+"""第 5 章配套代码：用 numpy 手写缩放点积注意力、自注意力和因果掩码，带数值自检。
+和 interactive/05-transformer/1-attention.html 算的是同一套数。
 
 运行：python attention_numpy.py   （只依赖 numpy）
 """
