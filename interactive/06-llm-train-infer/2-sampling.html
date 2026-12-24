@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>② 采样：怎么从概率里挑一个词</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.rows { display: grid; grid-template-columns: 64px 1fr 64px 64px 56px; gap: 4px 10px; align-items: center; font-size: 14px; max-width: 760px; }
+  .rows .w { font-size: 16px; }
+  .rows .num { font-family: Consolas, Menlo, monospace; font-size: 12px; text-align: right; }
+  .rows .hd { font-size: 12px; color: var(--muted); }
+  .track { position: relative; height: 18px; background: var(--soft); border-radius: 3px; }
+  .track .q { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+  .track .p1 { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--w2); }
+  .off { opacity: .35; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 6 章目录</a>
+  <a href="1-kv-cache.html">① KV cache</a>
+  <a href="2-sampling.html" class="cur">② 采样</a>
+  <a href="3-speculative.html">③ 投机解码</a>
+  <a href="4-quantize.html">④ 量化</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/06-llm-train-infer">本章正文</a>
+</nav>
+
+<h1>② 采样：怎么从概率里挑一个词</h1>
+<p class="lead">模型只给出每个词的分数 z。温度、top-k、top-p 决定怎么把分数变成“真正用来抽的概率”。</p>
+<p class="small muted">这里的分数是我手写的两组例子，不是哪个模型算出来的：一组模型很有把握，一组它拿不准。</p>
+
+<div class="controls">
+  <label>上文 <select id="ex"><option value="0">今天天气真 ___</option><option value="1">我最喜欢的水果是 ___</option></select></label>
+  <button id="s1">抽 1 次</button><button id="s500">抽 500 次</button><button id="clr">清空</button>
+</div>
+<div class="controls">
+  <label>温度 τ <input type="range" id="tau" min="0.1" max="3" step="0.05" value="1"> <span class="mono" id="tauV"></span></label>
+  <label>top-k <select id="k"><option value="0">不限</option><option>1</option><option>2</option><option>3</option><option>5</option></select></label>
+  <label>top-p <input type="range" id="pp" min="0.1" max="1" step="0.05" value="1"> <span class="mono" id="ppV"></span></label>
+</div>
+<div class="rows" id="rows"></div>
+<p class="small"><span class="legend" style="background:var(--accent)"></span>真正用来抽的概率 <span class="legend" style="background:var(--w2)"></span>τ=1、不截断时的概率。灰掉的词被截断，概率是 0。</p>
+<table class="t" id="st"></table>
+<div class="note small" id="msg"></div>
+
+<h2>同一个 p，两种分布留下的个数不一样</h2>
+<p>把 top-p 调到 0.9，来回切换两个上文：有把握的那个只留一两个词，拿不准的那个留下一大半。top-k 做不到这件事，它不管分布尖不尖，都留 k 个。</p>
+
+<h2>温度在优化什么</h2>
+<div class="note">
+<p>softmax(z/τ) 正好是下面这个问题的唯一解（正文 6.13.1）：在所有概率分布 q 里，让 <b>平均分数 + τ × 熵</b> 最大。</p>
+<p>τ 小，只看重分数，趋于每次取最大；τ 大，更看重熵，趋于均匀。上表里拖动 τ，会看到熵跟着 τ 单调上升、平均分数单调下降。</p>
+</div>
+
+<footer>《Bin 的 AI 学习笔记》第 6 章 · 正文 6.13 · 代码 <code>code/06-llm-train-infer/infer_numpy.py</code></footer>
+</main>
+<script src="infer.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const EX = [
+    { w: ['好', '不错', '热', '冷', '糟', '晴朗', '香蕉', '的'], z: [6.0, 4.2, 3.1, 2.8, 1.5, 1.2, -2.0, -1.0] },
+    { w: ['苹果', '西瓜', '草莓', '芒果', '葡萄', '桃子', '榴莲', '汽车'], z: [2.6, 2.5, 2.4, 2.2, 2.1, 1.9, 1.2, -2.5] },
+  ];
+  let cnt = new Array(8).fill(0), N = 0, last = -1;
+  function dist() {
+    const e = EX[+$('ex').value], tau = +$('tau').value;
+    const p1 = LLM.softmax(e.z), pt = LLM.softmax(e.z, tau);
+    return Object.assign({ e, tau, p1, pt }, LLM.truncate(pt, +$('k').value, +$('pp').value));
+  }
+  function draw() {
+    const D = dist();
+    $('tauV').textContent = D.tau.toFixed(2); $('ppV').textContent = (+$('pp').value).toFixed(2);
+    const mx = Math.max(...D.q, ...D.p1);
+    $('rows').innerHTML = '<div class="hd">词</div><div></div><div class="hd num">原概率</div><div class="hd num">抽样用</div><div class="hd num">抽到</div>' +
+      D.e.w.map((w, i) => {
+        const o = D.kept.has(i) ? '' : ' off';
+        return `<div class="w${o}">${i === last ? '<b class="bad">' + w + '</b>' : w}</div>
+<div class="track"><div class="q" style="width:${100 * D.q[i] / mx}%"></div><div class="p1" style="left:${100 * D.p1[i] / mx}%"></div></div>
+<div class="num${o}">${(100 * D.p1[i]).toFixed(1)}%</div><div class="num">${(100 * D.q[i]).toFixed(1)}%</div><div class="num">${N ? (100 * cnt[i] / N).toFixed(0) + '%' : ''}</div>`;
+      }).join('');
+    const mean = p => p.reduce((s, v, i) => s + v * D.e.z[i], 0);
+    $('st').innerHTML = '<tr><th></th><th>只调温度后</th><th>再截断后</th></tr>' +
+      `<tr><td>熵</td><td>${LLM.entropy(D.pt).toFixed(3)}</td><td>${LLM.entropy(D.q).toFixed(3)}</td></tr>` +
+      `<tr><td>平均分数</td><td>${mean(D.pt).toFixed(3)}</td><td>${mean(D.q).toFixed(3)}</td></tr>` +
+      `<tr><td>留下的词</td><td>8</td><td>${D.kept.size}（原来共占 ${(100 * D.mass).toFixed(1)}%）</td></tr>`;
+    $('msg').textContent = N ? `已经抽了 ${N} 次，最右一列是频率，抽得越多越接近“抽样用”那一列。` : '点“抽 500 次”，看频率和概率对不对得上。';
+  }
+  function clear() { cnt.fill(0); N = 0; last = -1; draw(); }
+  function pull(n) { const D = dist(); for (let i = 0; i < n; i++) { last = LLM.sample(D.q, Math.random()); cnt[last]++; N++; } draw(); }
+  $('s1').onclick = () => pull(1); $('s500').onclick = () => pull(500); $('clr').onclick = clear;
+  for (const i of ['ex', 'tau', 'k', 'pp']) $(i).oninput = clear;
+  draw();
+})();
+</script>
+</body>
+</html>

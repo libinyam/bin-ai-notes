@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>① KV cache：算过的不再算</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.scroll { overflow-x: auto; }
+  .kv { display: grid; gap: 2px; width: max-content; font-size: 14px; }
+  .kv div { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 3px; }
+  .kv .rl { width: 64px; color: var(--muted); font-size: 12px; justify-content: flex-end; padding-right: 6px; }
+  .kv .calc1 { background: #ffd8d3; }
+  .kv .hit { background: #d8e9ff; }
+  .kv .new { background: var(--hot); color: #fff; }
+  .poem { font-size: 22px; letter-spacing: 1px; min-height: 40px; }
+  .barrow { display: grid; grid-template-columns: 90px 1fr 110px; gap: 4px 10px; align-items: center; font-size: 14px; max-width: 720px; }
+  .barrow .num { font-family: Consolas, Menlo, monospace; text-align: right; }
+  .facts td:first-child { text-align: left !important; }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 6 章目录</a>
+  <a href="1-kv-cache.html" class="cur">① KV cache</a>
+  <a href="2-sampling.html">② 采样</a>
+  <a href="3-speculative.html">③ 投机解码</a>
+  <a href="4-quantize.html">④ 量化</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/06-llm-train-infer">本章正文</a>
+</nav>
+
+<h1>① KV cache：算过的不再算</h1>
+<p class="lead">生成时每写一个字，都要拿它去和前面所有字的键 K 比、再把前面的值 V 加权平均。前面那些字的 K、V 已经算过，而且不会再变（因果掩码保证的），存下来就行。</p>
+
+<h2>一步一步看</h2>
+<p>还是第 5 章那个会背唐诗的小 GPT，它真的在你的浏览器里跑两遍：一遍每步把整段重算，一遍用缓存。</p>
+<div class="controls">
+  <label>开头 <select id="prompt"><option>床前</option><option>白日</option><option>春眠</option><option>红豆</option><option>松下</option></select></label>
+  <button id="next">写下一个字</button>
+  <button id="all">写完</button>
+  <button id="reset">重来</button>
+  <label><input type="checkbox" id="useCache" checked> 用缓存</label>
+</div>
+<div class="poem" id="poem"></div>
+<div class="scroll"><div class="kv" id="grid"></div></div>
+<p class="small"><span class="legend" style="background:#ffd8d3"></span>这一步要过一遍模型的字 <span class="legend" style="background:#d8e9ff"></span>从缓存里直接拿 K、V 的字 <span class="legend" style="background:var(--hot)"></span>这一步写出来的字。每一行是一步。⏎ 是“新起一首”的换行。</p>
+
+<h3>到现在为止做了多少次乘法</h3>
+<div class="barrow">
+  <div>每步重算</div><div><div class="bar" id="b1" style="background:var(--hot)"></div></div><div class="num" id="n1"></div>
+  <div>用缓存</div><div><div class="bar" id="b2"></div></div><div class="num" id="n2"></div>
+</div>
+<div class="note small" id="same"></div>
+<div class="note">
+<p><b>第一步为什么一样多？</b>开头那几个字反正要整段过一遍模型，把它们的 K、V 填进缓存。这一步叫 <b>prefill</b>；之后每次只喂一个字，叫 <b>decode</b>。</p>
+<p>块里的乘法次数（正文 6.14.2）：重算到第 n 个字约 L(6d²n² + dn³/3)，用缓存约 L(12d²n + dn²)。少了一个 n。</p>
+</div>
+
+<h2>代价：缓存要占多少显存，速度卡在哪</h2>
+<div class="controls">
+  <label>模型 <select id="model">
+    <option value="llama3">Llama 3 8B</option>
+    <option value="llama3mha">Llama 3 8B，假如不分组共用 K、V</option>
+    <option value="gpt3">GPT-3 175B</option>
+    <option value="gpt2">GPT-2 small</option></select></label>
+  <label>权重每个数 <select id="wb"><option value="2">16 比特</option><option value="1">8 比特</option><option value="0.5">4 比特</option></select></label>
+</div>
+<div class="controls">
+  <label>每条上下文 <input type="range" id="ctx" min="7" max="17" step="1" value="13"> <span class="mono" id="ctxV"></span> 个词元</label>
+  <label>同时服务 <input type="range" id="bs" min="0" max="10" step="1" value="0"> <span class="mono" id="bsV"></span> 条</label>
+</div>
+<table class="t facts" id="facts"></table>
+<div class="note small" id="verdict"></div>
+<p class="small muted">按一块 H100 SXM 估：显存 80 GB，带宽 3.35 TB/s，16 比特浮点算力约 990 TFLOPS（官方表上的 1,979 是带稀疏的数字，取一半）。每个词元按 2 × 参数量次浮点运算算，没算注意力那部分。这是理想上限，真实系统到不了；只看 decode。</p>
+
+<footer>《Bin 的 AI 学习笔记》第 6 章 · 正文 6.14–6.15 · 代码 <code>code/06-llm-train-infer/infer_numpy.py</code></footer>
+</main>
+<script src="../05-transformer/gpt_weights.js"></script>
+<script src="../05-transformer/gpt.js"></script>
+<script src="infer.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const M = GPT.load(window.GPT_WEIGHTS), SEP = M.sep;
+  const show = i => (M.vocab[i] === SEP ? '⏎' : M.vocab[i]);
+  let ids, n0, cache, rows, c1, c2, maxDiff;
+
+  function reset() {
+    ids = [SEP, ...$('prompt').value].map(c => M.stoi[c]);
+    n0 = ids.length; cache = LLM.newCache(M); rows = []; c1 = c2 = maxDiff = 0;
+    draw();
+  }
+  const over = () => rows.length > 0 && (M.vocab[ids[ids.length - 1]] === SEP || ids.length >= M.cfg.T);
+  function next() {
+    if (over()) return;
+    const t = ids.length, d = M.cfg.d, L = M.cfg.L, hit = cache.n;
+    const full = GPT.forward(M, ids).logits[t - 1];
+    let inc;
+    for (let i = hit; i < t; i++) { inc = LLM.step(M, ids[i], cache); c2 += LLM.multsCached(i + 1, d, L); }
+    c1 += LLM.multsFull(t, d, L);
+    for (let i = 0; i < full.length; i++) maxDiff = Math.max(maxDiff, Math.abs(full[i] - inc[i]));
+    ids.push(LLM.argmax(inc));
+    rows.push({ t, hit });
+  }
+  function draw() {
+    $('poem').textContent = ids.slice(1).map(show).join('');
+    const uc = $('useCache').checked, w = Math.max(ids.length, 8);
+    const g = $('grid');
+    g.style.gridTemplateColumns = `64px repeat(${w}, 24px)`;
+    g.innerHTML = rows.map((r, k) => {
+      let h = `<div class="rl">${k === 0 ? 'prefill' : '第 ' + (k + 1) + ' 步'}</div>`;
+      for (let j = 0; j < w; j++) {
+        if (j < r.t) h += `<div class="${uc && j < r.hit ? 'hit' : 'calc1'}">${show(ids[j])}</div>`;
+        else if (j === r.t) h += `<div class="new">${show(ids[j])}</div>`;
+        else h += '<div></div>';
+      }
+      return h;
+    }).join('') || '<div class="rl" style="width:200px;justify-content:flex-start">点“写下一个字”开始</div>';
+    const mx = Math.max(c1, 1);
+    $('b1').style.width = (100 * c1 / mx) + '%'; $('b2').style.width = (100 * c2 / mx) + '%';
+    $('n1').textContent = Math.round(c1).toLocaleString(); $('n2').textContent = Math.round(c2).toLocaleString();
+    $('same').textContent = rows.length
+      ? `两种算法给出的 ${M.vocab.length} 个分数，到现在最大只差 ${maxDiff.toExponential(1)}（浮点舍入），写出来的字一模一样。乘法省了 ${(c1 / c2).toFixed(1)} 倍。`
+      : '还没开始写。';
+    $('next').disabled = $('all').disabled = over();
+  }
+  $('next').onclick = () => { next(); draw(); };
+  $('all').onclick = () => { while (!over()) next(); draw(); };
+  $('reset').onclick = $('prompt').onchange = reset;
+  $('useCache').onchange = draw;
+  reset(); next(); next(); next(); draw();
+
+  const MD = {
+    llama3: { n: 8030261248, L: 32, kv: 8 * 128 },
+    llama3mha: { n: 8030261248 + 32 * 2 * 4096 * 3072, L: 32, kv: 32 * 128 },
+    gpt3: { n: 175e9, L: 96, kv: 12288 },
+    gpt2: { n: 124439808, L: 12, kv: 768 },
+  };
+  const size = b => (b >= 2 ** 30 ? (b / 2 ** 30).toFixed(b >= 2 ** 34 ? 0 : 1) + ' GiB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(0) + ' MiB' : (b / 1024).toFixed(0) + ' KiB');
+  const ms = s => (s >= 1e-3 ? (s * 1e3).toFixed(s >= 0.1 ? 0 : 2) + ' 毫秒' : (s * 1e6).toFixed(1) + ' 微秒');
+  function calc() {
+    const m = MD[$('model').value], n = 2 ** +$('ctx').value, b = 2 ** +$('bs').value, wb = +$('wb').value;
+    $('ctxV').textContent = n.toLocaleString(); $('bsV').textContent = b;
+    const per = 2 * m.L * m.kv * 2, KV = per * n * b, W = m.n * wb;
+    const tm = (W + KV) / 3.35e12, tc = b * 2 * m.n / 989.5e12, T = Math.max(tm, tc);
+    $('facts').innerHTML = [
+      ['权重', size(W)],
+      ['每个词元的缓存（2 × 层数 × K 的维数 × 2 字节）', size(per)],
+      ['缓存一共', `<b class="${KV + W > 80e9 ? 'bad' : ''}">${size(KV)}</b>`],
+      ['每步把权重和缓存读一遍', ms(tm)],
+      ['每步的浮点计算', ms(tc)],
+      ['总吞吐上限', `<b>${Math.round(b / T).toLocaleString()}</b> 词元/秒`],
+      ['每条自己的速度上限', `${(1 / T).toFixed(1)} 词元/秒`],
+    ].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+    $('verdict').innerHTML = (KV + W > 80e9 ? '<b class="bad">一块 80 GB 的卡放不下。</b>' : '')
+      + (tm > tc ? `瓶颈是<b>读内存</b>：读要的时间是算的 ${(tm / tc).toFixed(0)} 倍，算力大部分闲着。加大同时服务的条数，可以让大家分摊“读一遍权重”。` : '瓶颈已经变成<b>计算</b>，再加条数，总吞吐也不会涨了。')
+      + (KV > W ? ' 这时缓存已经比权重还大，再加条数也分摊不掉它。' : '');
+  }
+  for (const i of ['model', 'wb', 'ctx', 'bs']) $(i).oninput = calc;
+  calc();
+})();
+</script>
+</body>
+</html>

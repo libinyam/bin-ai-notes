@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>③ 投机解码：小模型先猜，大模型一次验完</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.poem { font-size: 22px; letter-spacing: 1px; min-height: 40px; }
+  .poem .ok1 { background: #dafbe1; } .poem .fix { background: #fff1c2; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+  .chip { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; text-align: center; min-width: 74px; font-size: 13px; cursor: pointer; }
+  .chip .c { font-size: 22px; } .chip.ok1 { background: #dafbe1; border-color: var(--ok); } .chip.no { background: #ffebe9; border-color: var(--hot); }
+  .chip.skip { opacity: .4; } .chip.fix { background: #fff1c2; border-color: var(--w2); } .chip.sel { outline: 2px solid var(--fg); }
+  .pq { display: grid; grid-template-columns: 36px 1fr 60px 60px 70px; gap: 6px 10px; align-items: center; font-size: 14px; max-width: 760px; }
+  .pq .num { font-family: Consolas, Menlo, monospace; font-size: 12px; text-align: right; } .pq .hd { font-size: 12px; color: var(--muted); }
+  .tr2 { height: 8px; background: var(--soft); border-radius: 2px; margin: 1px 0; } .tr2 div { height: 100%; border-radius: 2px; }
+  svg text { font-size: 12px; fill: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 6 章目录</a>
+  <a href="1-kv-cache.html">① KV cache</a>
+  <a href="2-sampling.html">② 采样</a>
+  <a href="3-speculative.html" class="cur">③ 投机解码</a>
+  <a href="4-quantize.html">④ 量化</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/06-llm-train-infer">本章正文</a>
+</nav>
+
+<h1>③ 投机解码：小模型先猜，大模型一次验完</h1>
+<p class="lead">大模型每跑一趟，主要的时间花在把权重从显存里读一遍。跑一趟只写一个字很浪费。不如让一个便宜的小模型先往后猜几个字，大模型跑一趟就把这几个字全验了。</p>
+<p>这里的大模型是第 5 章那个小 GPT，草稿模型更简单：只数一数训练文本里“每个字后面最常跟什么字”（二元字频）。</p>
+
+<h2>一趟一趟看</h2>
+<div class="controls">
+  <label>开头 <select id="prompt"><option>春</option><option>白</option><option>山</option><option>人</option><option>日</option></select></label>
+  <label>每趟猜 γ = <select id="g"><option>1</option><option>2</option><option selected>4</option><option>6</option><option>8</option></select> 个</label>
+  <label>温度 <select id="tau"><option value="0.3">0.3</option><option value="1" selected>1</option><option value="1.5">1.5</option></select></label>
+  <button id="next">跑一趟</button><button id="all">写完</button><button id="reset">重来</button>
+</div>
+<div class="poem" id="poem"></div>
+<div class="chips" id="chips"></div>
+<p class="small"><span class="legend" style="background:#dafbe1"></span>草稿被接受 <span class="legend" style="background:#ffebe9"></span>被拒绝（后面的作废） <span class="legend" style="background:#fff1c2"></span>大模型补的字。点一个格子看它为什么被接受或拒绝。</p>
+<div class="note small" id="stat"></div>
+
+<h3 id="pqT"></h3>
+<div class="pq" id="pq"></div>
+<div class="note small" id="pqN"></div>
+
+<h2>为什么写出来的分布一点没变</h2>
+<div class="note">
+<p>草稿抽到 x 的概率是 q(x)，以 min(1, p(x)/q(x)) 的概率接受，所以“抽到 x 并接受”的概率是 min(p(x), q(x))。</p>
+<p>拒绝时从 (p − q)₊ 归一化后的分布里补一个。两条路加起来：min(p, q) + (p − q)₊ = p。小模型再差，也只影响快慢，不影响结果。完整推导在正文 6.17.2。</p>
+</div>
+
+<h2>能快多少</h2>
+<div class="controls">
+  <label>接受率 α <input type="range" id="al" min="0.05" max="0.98" step="0.01" value="0.7"> <span class="mono" id="alV"></span></label>
+  <label>草稿一步的耗时 c（大模型 = 1）<input type="range" id="c" min="0" max="0.8" step="0.01" value="0.1"> <span class="mono" id="cV"></span></label>
+</div>
+<svg id="curve" viewBox="0 0 640 240" style="width:100%;max-width:720px"></svg>
+<div class="note small" id="best"></div>
+
+<footer>《Bin 的 AI 学习笔记》第 6 章 · 正文 6.17 · 代码 <code>code/06-llm-train-infer/infer_numpy.py</code></footer>
+</main>
+<script src="../05-transformer/gpt_weights.js"></script>
+<script src="../05-transformer/gpt.js"></script>
+<script src="poems.js"></script>
+<script src="infer.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const M = GPT.load(window.GPT_WEIGHTS), SEP = M.sep;
+  const show = i => (M.vocab[i] === SEP ? '⏎' : M.vocab[i]);
+  // 训练文本：20 首诗。和 mini_gpt_numpy.py 的 TEXT 相同
+  const TEXT = window.POEM_TEXT;
+  const B = LLM.bigram(M, TEXT);
+  let ids, tag, runs, acc, prop, last, sel;
+
+  function reset() { ids = [M.stoi[SEP], M.stoi[$('prompt').value]]; tag = ['', '']; runs = acc = prop = 0; last = null; sel = 0; draw(); }
+  const over = () => (ids.length > 2 && M.vocab[ids[ids.length - 1]] === SEP) || ids.length >= M.cfg.T;
+  function run() {
+    if (over()) return;
+    const g = Math.min(+$('g').value, M.cfg.T - ids.length), tau = +$('tau').value;
+    const xs = [], qs = [];
+    for (let i = 0; i < g; i++) { const q = B[i ? xs[i - 1] : ids[ids.length - 1]]; qs.push(q); xs.push(LLM.sample(q, Math.random())); }
+    const lg = GPT.forward(M, ids.concat(xs)).logits, n = ids.length;
+    const items = []; let k = 0, ok = true;
+    for (let i = 0; i < g; i++) {
+      const p = LLM.softmax(lg[n - 1 + i], tau), q = qs[i], a = Math.min(1, p[xs[i]] / q[xs[i]]);
+      if (!ok) { items.push({ x: xs[i], cls: 'skip', t: '作废', p, q, a }); continue; }
+      prop++;
+      const u = Math.random();
+      if (u < a) { items.push({ x: xs[i], cls: 'ok1', t: '接受', p, q, a, u }); k++; acc++; }
+      else { items.push({ x: xs[i], cls: 'no', t: '拒绝', p, q, a, u }); ok = false; }
+    }
+    const pk = LLM.softmax(lg[n - 1 + k], tau);
+    const r = k < g ? LLM.residual(pk, qs[k]) : pk;
+    const y = LLM.sample(r, Math.random());
+    items.push({ x: y, cls: 'fix', t: k < g ? '补上' : '白送', p: pk, q: k < g ? qs[k] : null, r });
+    runs++;
+    for (const [i, x] of xs.slice(0, k).concat([y]).entries()) {
+      ids.push(x); tag.push(i < k ? 'ok1' : 'fix');
+      if (M.vocab[x] === SEP || ids.length >= M.cfg.T) break;
+    }
+    last = { items, k, g }; sel = k < g ? k : 0;
+  }
+  function draw() {
+    $('poem').innerHTML = ids.slice(1).map((x, i) => `<span class="${tag[i + 1]}">${show(x)}</span>`).join('');
+    $('chips').innerHTML = last ? last.items.map((it, i) => `<div class="chip ${it.cls}${i === sel ? ' sel' : ''}" data-i="${i}"><div class="c">${show(it.x)}</div>${it.t}</div>`).join('') : '';
+    for (const e of document.querySelectorAll('.chip')) e.onclick = () => { sel = +e.dataset.i; draw(); };
+    const n = ids.length - 2;
+    $('stat').textContent = runs ? `写了 ${n} 个字，大模型跑了 ${runs} 趟，平均每趟 ${(n / runs).toFixed(2)} 个字（逐字生成是 1 个）。验过的草稿里 ${acc}/${prop} 被接受。` : '点“跑一趟”开始。';
+    $('next').disabled = $('all').disabled = over();
+    const it = last && last.items[sel];
+    $('pqT').textContent = it ? `第 ${sel + 1} 格“${show(it.x)}”：两个模型怎么看这个位置` : '';
+    if (!it) { $('pq').innerHTML = ''; $('pqN').textContent = ''; $('pqN').style.display = 'none'; return; }
+    $('pqN').style.display = '';
+    const q = it.q, key = i => Math.max(it.p[i], q ? q[i] : 0);
+    const top = Array.from(it.p.keys()).sort((a, b) => key(b) - key(a)).slice(0, 6);
+    if (!top.includes(it.x)) top[5] = it.x;
+    $('pq').innerHTML = '<div class="hd">字</div><div class="hd">上：大模型 p　下：草稿 q</div><div class="hd num">p</div><div class="hd num">q</div><div class="hd num">min(p,q)</div>' + top.map(i =>
+      `<div style="font-size:18px">${i === it.x ? '<b class="bad">' + show(i) + '</b>' : show(i)}</div><div><div class="tr2"><div style="width:${100 * it.p[i]}%;background:var(--accent)"></div></div><div class="tr2"><div style="width:${q ? 100 * q[i] : 0}%;background:var(--w2)"></div></div></div>
+<div class="num">${(100 * it.p[i]).toFixed(1)}%</div><div class="num">${q ? (100 * q[i]).toFixed(1) + '%' : '-'}</div><div class="num">${q ? (100 * Math.min(it.p[i], q[i])).toFixed(1) + '%' : '-'}</div>`).join('');
+    const pc = v => (100 * v).toFixed(1) + '%';
+    let s;
+    if (it.cls === 'fix') s = q ? `前面有草稿被拒绝，所以从 (p − q)₊ 归一化后的分布里补一个：“${show(it.x)}”在里面占 ${pc(it.r[it.x])}。` : '草稿全部被接受，大模型这一趟顺便算出了再下一个位置的分布，直接从 p 里抽一个，等于白送一个字。';
+    else if (it.cls === 'skip') s = '前面有一个草稿被拒绝了，它是接着那个错字往下猜的，上文已经不对，作废。';
+    else s = `接受概率 min(1, p/q) = min(1, ${pc(it.p[it.x])} / ${pc(q[it.x])}) = ${pc(it.a)}，抽到的随机数是 ${it.u.toFixed(3)}，所以${it.cls === 'ok1' ? '接受' : '拒绝'}。这个位置的平均接受率是 Σ min(p, q) = ${pc(LLM.overlap(it.p, q))}。`;
+    $('pqN').textContent = s;
+  }
+  $('next').onclick = () => { run(); draw(); }; $('all').onclick = () => { while (!over()) run(); draw(); };
+  for (const i of ['prompt', 'g', 'tau']) $(i).onchange = reset;
+  $('reset').onclick = reset;
+  reset(); run(); draw();
+
+  function curve() {
+    const al = +$('al').value, c = +$('c').value, G = 20;
+    $('alV').textContent = al.toFixed(2); $('cV').textContent = c.toFixed(2);
+    const y = Array.from({ length: G + 1 }, (_, g) => LLM.speedup(al, g, c));
+    const top = Math.max(2, ...y) * 1.08, X = g => 44 + g * 28.5, Y = v => 205 - 185 * v / top;
+    let b = 0; y.forEach((v, g) => { if (v > y[b] + 1e-12) b = g; });
+    const st = top > 12 ? 5 : top > 5 ? 2 : top > 2.5 ? 1 : 0.5;
+    let s = '';
+    for (let v = 0; v <= top; v += st) s += `<line x1="44" x2="614" y1="${Y(v)}" y2="${Y(v)}" stroke="#d1d9e0" stroke-width="${v === 1 ? 2 : 0.7}"/><text x="38" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (let g = 0; g <= G; g += 2) s += `<text x="${X(g)}" y="222" text-anchor="middle">${g}</text>`;
+    s += `<text x="614" y="238" text-anchor="end">γ：每趟猜几个</text><text x="44" y="12">加速倍数</text>`;
+    s += `<polyline fill="none" stroke="#0969da" stroke-width="2" points="${y.map((v, g) => X(g) + ',' + Y(v)).join(' ')}"/>`;
+    y.forEach((v, g) => { s += `<circle cx="${X(g)}" cy="${Y(v)}" r="${g === b ? 6 : 3}" fill="${g === b ? '#cf222e' : '#0969da'}"><title>γ=${g}：${v.toFixed(2)} 倍</title></circle>`; });
+    $('curve').innerHTML = s;
+    $('best').innerHTML = b === 0 ? `接受率 ${al.toFixed(2)} 不比草稿的耗时比 ${c.toFixed(2)} 高，<b>怎么猜都不划算</b>（正文 6.17.3 证明了 α ≤ c 时没有好处）。`
+      : `最好每趟猜 <b>${b}</b> 个${b === G ? '（或者更多）' : ''}，快 <b>${y[b].toFixed(2)}</b> 倍。公式：(1 + α + … + α^γ) / (1 + γc)。`;
+  }
+  $('al').oninput = $('c').oninput = curve; curve();
+})();
+</script>
+</body>
+</html>

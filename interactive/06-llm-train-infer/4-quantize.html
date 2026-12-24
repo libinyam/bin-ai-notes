@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>④ 量化：每个权重少用几个比特</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.poem { font-size: 20px; letter-spacing: 1px; line-height: 1.9; }
+  .poem .x { background: #ffebe9; }
+  svg text { font-size: 12px; fill: var(--muted); }
+  .cv { overflow-x: auto; } canvas { image-rendering: pixelated; border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+<nav class="top">
+  <a href="index.html">第 6 章目录</a>
+  <a href="1-kv-cache.html">① KV cache</a>
+  <a href="2-sampling.html">② 采样</a>
+  <a href="3-speculative.html">③ 投机解码</a>
+  <a href="4-quantize.html" class="cur">④ 量化</a>
+  <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/06-llm-train-infer">本章正文</a>
+</nav>
+
+<h1>④ 量化：每个权重少用几个比特</h1>
+<p class="lead">把权重从 32 比特浮点数四舍五入到少数几个格点上，模型小了，每写一个字要读的内存也少了。舍入会带来误差，问题是能粗到什么程度。</p>
+<p>下面量化的是第 5 章那个小 GPT 的全部 13 个权重矩阵（嵌入、偏置和 LayerNorm 的参数不动），每次改动都在浏览器里重新跑一遍模型。损失是在训练文本里每隔 12 个字取一段算的，和正文那张表（每个位置都算）会差一点。</p>
+<div class="controls">
+  <label>每个权重 <input type="range" id="bits" min="2" max="8" step="1" value="4"> <b class="mono" id="bitsV"></b> 比特</label>
+  <label><input type="checkbox" id="col" checked> 每一列单独一个缩放系数</label>
+</div>
+<table class="t" id="st"></table>
+<h3>它还背得出诗吗</h3>
+<div class="poem" id="poem"></div>
+<p class="small muted">给前两个字，每次取概率最大的字。红底是和原模型写得不一样的字。</p>
+<h3>损失随比特数怎么变</h3>
+<svg id="loss" viewBox="0 0 640 230" style="width:100%;max-width:720px"></svg>
+<p class="small"><span class="legend" style="background:#cf222e"></span>整个矩阵一个系数 <span class="legend" style="background:#0969da"></span>每列一个系数</p>
+<div class="note small">少一个比特，格子宽一倍，误差的方差变成 4 倍（正文 6.16.1）。损失先是几乎不动，到某个比特数突然垮掉：误差小的时候被 softmax 的大差距盖住，大到能改变“谁排第一”时就藏不住了。</div>
+
+<h2>看一个矩阵</h2>
+<div class="controls"><label>矩阵 <select id="mat"></select></label></div>
+<svg id="hist" viewBox="0 0 640 210" style="width:100%;max-width:720px"></svg>
+<p class="small">蓝色是原来的权重分布，红线是量化后允许取的格点<span id="hn"></span>。</p>
+<div class="row"><div class="panel"><div class="cap">原来的权重</div><div class="cv"><canvas id="c0"></canvas></div></div><div class="panel"><div class="cap">量化以后</div><div class="cv"><canvas id="c1"></canvas></div></div><div class="panel"><div class="cap">差（放大到同样的颜色范围 ÷ <span id="amp"></span>）</div><div class="cv"><canvas id="c2"></canvas></div></div></div>
+<div class="note small" id="err"></div>
+
+<footer>《Bin 的 AI 学习笔记》第 6 章 · 正文 6.16 · 代码 <code>code/06-llm-train-infer/infer_numpy.py</code></footer>
+</main>
+<script src="../05-transformer/gpt_weights.js"></script>
+<script src="../05-transformer/gpt.js"></script>
+<script src="poems.js"></script>
+<script src="infer.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const M = GPT.load(window.GPT_WEIGHTS), SEP = M.sep, T = M.cfg.T, TEXT = [...window.POEM_TEXT].map(c => M.stoi[c]);
+  const names = LLM.MATS(M.cfg.L);
+  $('mat').innerHTML = names.map(k => `<option value="${k}">${k === 'Wout' ? '输出层 Wout' : '第 ' + (+k[0] + 1) + ' 层 ' + k.slice(2)}（${M.P[k].shape.join('×')}）</option>`).join('');
+  $('mat').value = '0.Wq';
+  const memo = {};
+  function evalLoss(m) {
+    let s = 0, n = 0, ok = 0;
+    for (let a = 0; a + T < TEXT.length; a += 12) {
+      const { logits } = GPT.forward(m, TEXT.slice(a, a + T));
+      for (let t = 0; t < T; t++) { const p = LLM.softmax(logits[t]), y = TEXT[a + t + 1]; s -= Math.log(Math.max(p[y], 1e-300)); ok += LLM.argmax(p) === y; n++; }
+    }
+    return { loss: s / n, acc: ok / n };
+  }
+  const get = (b, c) => { const k = b + '/' + c; if (!memo[k]) { const m = LLM.quantModel(M, b, c); memo[k] = Object.assign({ m }, evalLoss(m)); } return memo[k]; };
+  const base = evalLoss(M);
+  function write(m, two) {
+    const ids = [M.stoi[SEP], ...[...two].map(c => M.stoi[c])], c = LLM.newCache(m);
+    let z; for (const i of ids) z = LLM.step(m, i, c);
+    while (ids.length < T) { const k = LLM.argmax(z); if (M.vocab[k] === SEP) break; ids.push(k); if (ids.length < T) z = LLM.step(m, k, c); }
+    return ids.slice(1).map(i => M.vocab[i]).join('');
+  }
+  const PO = ['床前', '春眠', '白日', '千山'], ref = PO.map(s => write(M, s));
+  const nW = names.reduce((s, k) => s + M.P[k].data.length, 0), nCol = names.reduce((s, k) => s + M.P[k].shape[1], 0);
+
+  function draw() {
+    const b = +$('bits').value, c = $('col').checked, r = get(b, c);
+    $('bitsV').textContent = b;
+    const bytes = nW * b / 8 + (c ? nCol : names.length) * 4;
+    $('st').innerHTML = '<tr><th></th><th>32 比特浮点</th><th>' + b + ' 比特</th></tr>' +
+      `<tr><td>13 个矩阵的大小</td><td>${(nW * 4 / 1024).toFixed(1)} KiB</td><td>${(bytes / 1024).toFixed(1)} KiB（含缩放系数）</td></tr>` +
+      `<tr><td>平均损失</td><td>${base.loss.toFixed(4)}</td><td>${r.loss.toFixed(4)}</td></tr>` +
+      `<tr><td>下一个字猜对</td><td>${(100 * base.acc).toFixed(1)}%</td><td>${(100 * r.acc).toFixed(1)}%</td></tr>`;
+    $('poem').innerHTML = PO.map((s, i) => [...write(r.m, s)].map((ch, j) => `<span class="${ch === ref[i][j] ? '' : 'x'}">${ch}</span>`).join('')).join('<br>');
+    lossCurve(b, c); matrix(b, c);
+  }
+  function lossCurve(b, c) {
+    const X = v => 60 + (v - 2) * 92, Y = v => 190 - 170 * (Math.log10(v) + 1.6) / 2.8;
+    let s = '';
+    for (const v of [0.03, 0.1, 0.3, 1, 3, 10]) s += `<line x1="60" x2="612" y1="${Y(v)}" y2="${Y(v)}" stroke="#d1d9e0" stroke-width="0.7"/><text x="54" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (let i = 2; i <= 8; i++) s += `<text x="${X(i)}" y="208" text-anchor="middle">${i}</text>`;
+    s += `<text x="612" y="225" text-anchor="end">比特数</text><text x="60" y="12">损失（对数刻度）</text>`;
+    for (const [cc, col] of [[false, '#cf222e'], [true, '#0969da']]) {
+      const ys = [2, 3, 4, 5, 6, 7, 8].map(i => [i, get(i, cc).loss]);
+      s += `<polyline fill="none" stroke="${col}" stroke-width="2" points="${ys.map(([i, v]) => X(i) + ',' + Y(v)).join(' ')}"/>`;
+      ys.forEach(([i, v]) => { s += `<circle cx="${X(i)}" cy="${Y(v)}" r="${i === b && cc === c ? 7 : 3.5}" fill="${col}"><title>${i} 比特：${v.toFixed(4)}</title></circle>`; });
+    }
+    $('loss').innerHTML = s;
+  }
+  function paint(cv, data, n, m, scale) {
+    const z = Math.max(1, Math.floor(200 / Math.max(n, m)));
+    cv.width = m; cv.height = n; cv.style.width = m * z + 'px'; cv.style.height = n * z + 'px';
+    const g = cv.getContext('2d'), im = g.createImageData(m, n);
+    for (let i = 0; i < n * m; i++) {
+      const v = Math.max(-1, Math.min(1, data[i] / scale)), a = Math.abs(v);
+      im.data[4 * i] = v > 0 ? 255 : 255 * (1 - a); im.data[4 * i + 1] = 255 * (1 - a * (v > 0 ? 0.85 : 0.6)); im.data[4 * i + 2] = v > 0 ? 255 * (1 - a * 0.8) : 255; im.data[4 * i + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+  }
+  function matrix(b, c) {
+    const W = M.P[$('mat').value], Q = LLM.quantize(W, b, c), [n, m] = W.shape;
+    let mx = 0; for (const v of W.data) mx = Math.max(mx, Math.abs(v));
+    const D = Float64Array.from(W.data, (v, i) => Q.data[i] - v), bins = new Array(61).fill(0);
+    for (const v of W.data) bins[Math.round((v / mx + 1) * 30)]++;
+    const bm = Math.max(...bins), X = v => 320 + 290 * v / mx;
+    let s = bins.map((h, i) => `<rect x="${X((i / 30 - 1) * mx) - 4.4}" y="${170 - 150 * h / bm}" width="8.8" height="${150 * h / bm}" fill="#54aeff"/>`).join('');
+    const N = 2 ** (b - 1) - 1;
+    // 每列一个系数时，画第 1 列的格点
+    let sc = mx; if (c) { sc = 0; for (let i = 0; i < n; i++) sc = Math.max(sc, Math.abs(W.data[i * m])); }
+    if (N <= 63) for (let k = -N; k <= N; k++) s += `<line x1="${X(k * sc / N)}" x2="${X(k * sc / N)}" y1="14" y2="176" stroke="#cf222e" stroke-width="1" opacity="0.7"/>`;
+    s += `<line x1="30" x2="610" y1="170" y2="170" stroke="#59636e"/><text x="${X(-mx)}" y="192" text-anchor="middle">${(-mx).toFixed(2)}</text><text x="320" y="192" text-anchor="middle">0</text><text x="${X(mx)}" y="192" text-anchor="middle">${mx.toFixed(2)}</text>`;
+    $('hist').innerHTML = s;
+    $('hn').textContent = `，一共 ${2 * N + 1} 个` + (c ? '（每列的格点不同，画的是第 1 列的）' : '') + (N > 63 ? '，太密了不画' : '');
+    let e2 = 0, pred = 0, em = 0;
+    for (const v of D) { e2 += v * v; em = Math.max(em, Math.abs(v)); }
+    for (let j = 0; j < m; j++) { let a = 0; for (let i = 0; i < n; i++) a = Math.max(a, Math.abs(W.data[i * m + j])); pred += ((c ? a : mx) / N) ** 2 / 12 / m; }
+    const amp = Math.max(1, Math.round(mx / em)); $('amp').textContent = amp;
+    paint($('c0'), W.data, n, m, mx); paint($('c1'), Q.data, n, m, mx); paint($('c2'), D, n, m, mx / amp);
+    $('err').textContent = `舍入误差的均方 ${(e2 / D.length).toExponential(2)}，公式 Δ²/12 给 ${pred.toExponential(2)}。格子很粗时两者会差一些，因为“误差在格子里均匀分布”不再成立。`;
+  }
+  $('bits').oninput = $('col').onchange = draw; $('mat').onchange = draw;
+  draw();
+})();
+</script>
+</body>
+</html>

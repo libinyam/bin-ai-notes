@@ -11,3 +11,7 @@
 - `05-transformer/transformer_numpy.py`：RNN 瓶颈的线性小例子、多头注意力、正弦位置编码（检查“挪 k 位 = 旋转”）、LayerNorm、一个完整的 Pre-LN Transformer 块，以及 GPT-2 small 参数量的核对；和交互页 ⓪ ② ③ 算的是同一套数。
 - `05-transformer/derivations_check.py`：把第 5 章推导出的公式逐条用数值核对（瓶颈里的最好猜测、softmax 雅可比的界、残差展开、交叉熵与 KL、一层注意力子层对所有权重的梯度、LayerNorm 反向），30 项，一秒。
 - `05-transformer/mini_gpt_numpy.py`：只用 numpy 手写一个字符级小 GPT（2 层、4 个头、83,012 个参数），前向、反向都自己写，带梯度检查；在 20 首五言绝句上训练约 40 秒，能背出其中 19 首；`--export` 导出权重给交互页 ④。
+- `06-llm-train-infer/pretrain_numpy.py`：BPE 分词、困惑度、Adam 的偏差修正和尺度不变性、AdamW 和 L2 正则的区别、float16 的坑、6ND 计算量、Chinchilla 最优配比、梯度检查点，23 项检查，几秒钟。
+- `06-llm-train-infer/align_numpy.py`：LoRA、Bradley–Terry 奖励模型、策略梯度、带 KL 的最优策略、DPO，都和有限差分或精确枚举核对；再用 LoRA 和 DPO 真的微调第 5 章的小 GPT，22 项检查，约十秒。
+- `06-llm-train-infer/infer_numpy.py`：温度和 top-p 采样、KV cache（和整段重算一致）、显存和带宽估算、均匀量化、最佳截断、GPTQ、投机解码，20 项检查，约十几秒；和第 6 章交互页算的是同一套数。
+- `06-llm-train-infer/gpt_common.py`：上面三个脚本共用的工具，读入第 5 章训练好的小 GPT 权重，不用重新训练。

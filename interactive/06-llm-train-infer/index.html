@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 6 章 大模型的训练与推理 · 交互演示</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>第 6 章 · 大模型的训练与推理：交互演示</h1>
+<p class="lead">四页都围绕推理：怎么挑词，怎么不重复算，怎么少读内存。主角还是第 5 章那个会背 20 首唐诗的小 GPT，它在你的浏览器里真的跑。</p>
+<table class="t" style="width:100%">
+  <tr><th style="width:24%">页面</th><th>回答什么问题</th><th>能动手做什么</th></tr>
+  <tr><td style="text-align:left"><a href="1-kv-cache.html">① KV cache：算过的不再算</a></td>
+      <td style="text-align:left">为什么前面的 K、V 可以存下来；省了多少乘法；代价是多少显存；瓶颈在算力还是带宽。（6.14、6.15）</td>
+      <td style="text-align:left">一步一步写诗，看每步哪些字在重算；换模型、上下文长度、同时服务的人数，看显存和速度上限。</td></tr>
+  <tr><td style="text-align:left"><a href="2-sampling.html">② 采样：怎么从概率里挑一个词</a></td>
+      <td style="text-align:left">温度、top-k、top-p 各自做了什么；温度在优化什么。（6.13）</td>
+      <td style="text-align:left">拖三个旋钮，看哪些词被留下、熵怎么变；抽 500 次对频率。</td></tr>
+  <tr><td style="text-align:left"><a href="3-speculative.html">③ 投机解码：小模型先猜，大模型一次验完</a></td>
+      <td style="text-align:left">草稿为什么被接受或拒绝；为什么写出来的分布一点没变；每趟猜几个最好。（6.17）</td>
+      <td style="text-align:left">一趟一趟跑，点开每个字看 p、q 和随机数；拖接受率和耗时比看加速曲线。</td></tr>
+  <tr><td style="text-align:left"><a href="4-quantize.html">④ 量化：每个权重少用几个比特</a></td>
+      <td style="text-align:left">少一个比特误差大多少；为什么每列单独缩放有用；到几个比特模型会垮。（6.16）</td>
+      <td style="text-align:left">拖比特数，看小 GPT 还背不背得出诗；看一个矩阵的权重被挤到几个格点上。</td></tr>
+</table>
+<p class="small muted">所有页面都是纯 HTML + JavaScript，不联网、不用安装任何东西，下载整个仓库后双击就能打开（模型权重用的是第 5 章目录里的那份）。数值和 <code>code/06-llm-train-infer/infer_numpy.py</code> 一致。</p>
+<footer>《Bin 的 AI 学习笔记》第 6 章 · <a href="https://github.com/libinyam/bin-ai-notes/tree/main/chapters/06-llm-train-infer">本章正文</a></footer>
+</main>
+</body>
+</html>

@@ -19,7 +19,7 @@
 3. [卷积神经网络 CNN](chapters/03-cnn/)：卷积是被约束的线性映射；感受野与池化 · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/03-cnn/)
 4. [循环神经网络 RNN](chapters/04-rnn/)：随时间反向传播（BPTT），梯度为什么消失或爆炸，LSTM 和 GRU · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/04-rnn/)
 5. [注意力与 Transformer](chapters/05-transformer/)：从 RNN 的瓶颈到自注意力，再到 GPT · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/05-transformer/)
-6. [大模型的训练与推理](chapters/06-llm-train-infer/)：预训练、KV cache、量化
+6. [大模型的训练与推理](chapters/06-llm-train-infer/)：预训练与 scaling law，LoRA、RLHF 和 DPO，KV cache、量化、投机解码 · [交互演示（在线）](https://libinyam.github.io/bin-ai-notes/interactive/06-llm-train-infer/)
 
 ### 下篇 · Agent
 
@@ -46,4 +46,5 @@
 | 3 CNN | 完整走一遍，公式全部推导（第三版） | ✓（含推导核对脚本） | ✓ |
 | 4 RNN | 初稿（4.1–4.12），公式全部推导 | ✓（RNN、LSTM、GRU 手写反向 + 梯度检查） | ✓ |
 | 5 Transformer | 初稿（5.1–5.14），公式全部推导 | ✓（含 numpy 小 GPT、推导核对脚本） | ✓（⓪–④ 五页） |
+| 6 大模型训练与推理 | 初稿（6.1–6.19），公式全部推导 | ✓（65 项检查） | ✓（①–④ 四页） |
 | 其他 | 待写 | | |
