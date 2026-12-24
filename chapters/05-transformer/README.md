@@ -4,11 +4,14 @@
 > 配套代码：
 > [`attention_numpy.py`](../../code/05-transformer/attention_numpy.py)（缩放点积注意力、自注意力、因果掩码）、
 > [`transformer_numpy.py`](../../code/05-transformer/transformer_numpy.py)（瓶颈、多头、位置编码、一个完整的 Transformer 块）、
-> [`mini_gpt_numpy.py`](../../code/05-transformer/mini_gpt_numpy.py)（只用 numpy 从零训练一个小 GPT）
+> [`mini_gpt_numpy.py`](../../code/05-transformer/mini_gpt_numpy.py)（只用 numpy 从零训练一个小 GPT）、
+> [`derivations_check.py`](../../code/05-transformer/derivations_check.py)（本章推出来的公式逐条数值核对）
 
 上一章的 CNN 把“相邻像素有关系”写死在结构里。这一章处理的是句子：一个词和谁有关系，事先不知道，可能隔得很远。RNN 一个词一个词往下读，最后把整句话压成一个向量；注意力换了个思路：需要什么，就回头去整句话里按相关程度取一份加权平均。把这件事做到底，就是 Transformer；只留它的解码器、只准看前文、训练它预测下一个词，就是 GPT。
 
 本章分四部分。第一部分（5.1–5.3）讲为什么需要注意力，第二部分（5.4–5.6）讲自注意力怎么算，第三部分（5.7–5.9）把零件拼成 Transformer 块，第四部分（5.10–5.12）讲 GPT，最后手写一个能背唐诗的小 GPT。
+
+RNN 本身（前向、随时间反向传播、梯度为什么消失或爆炸、LSTM 和 GRU）在[第 4 章](../04-rnn/)，这一章只用到它的结论。公式都给出推导，记号沿用第 3 章 3.8.1（$`\bar y = \partial\mathcal L/\partial y`$）。推导最长的是 5.12.2：一个完整的注意力子层从输出一路推回 $`W_Q, W_K, W_V, W_O`$ 和 LayerNorm。推出来的公式都在 `derivations_check.py` 里用数值核对过。
 
 先看全貌。本章最后训练的小 GPT 长这样（括号里是一段 $`n`$ 个字走到这一步时的形状）：
 
@@ -35,7 +38,7 @@
 机器翻译要把一个句子变成另一个句子，两边长度还不一样。2014 年 Sutskever、Vinyals、Le 用两个 RNN（具体是 LSTM）做这件事：
 
 - **编码器**一个词一个词读原文，每读一个词更新一次状态：$`h_t = f(h_{t-1}, x_t)`$。
-- 读完以后，最后的状态 $`h_n`$ 交给**解码器**，解码器从它出发一个词一个词地生成译文。
+- 读完以后，最后的状态 $`h_n`$ 交给**解码器**，解码器从它出发一个词一个词地生成译文。（RNN 和 LSTM 怎么算、怎么训练，见第 4 章；第 4 章 4.10 也讲了 seq2seq。）
 
 这就是 seq2seq（sequence to sequence）。它确实能翻译，但有一个结构上的问题：不管原句是 5 个词还是 50 个词，解码器拿到的都只是一个 $`d`$ 维向量 $`h_n`$。
 
@@ -44,13 +47,13 @@
 把 RNN 简化到最简单：每个“词”只是一个数 $`x_t`$，状态更新是线性的，
 
 ```math
-h_t = A h_{t-1} + b\, x_t, \qquad h_0 = 0 .
+h_t = A h_{t-1} + b  x_t, \qquad h_0 = 0 .
 ```
 
 展开：
 
 ```math
-h_n = A^{n-1} b\, x_1 + A^{n-2} b\, x_2 + \cdots + b\, x_n = M x,
+h_n = A^{n-1} b  x_1 + A^{n-2} b  x_2 + \cdots + b  x_n = M x,
 ```
 
 $`M`$ 是一个 $`d\times n`$ 的矩阵，第 $`t`$ 列是 $`A^{n-t} b`$。所以整个编码器就是**一个 $`d \times n`$ 的线性映射**，把整句话 $`x\in\mathbb{R}^n`$ 映到 $`h_n\in\mathbb{R}^d`$。
@@ -69,7 +72,57 @@ $`n > d`$ 时这个映射有非零的核，不同的句子会被压成同一个 
 
 $`s_i`$ 是 $`M`$ 的奇异值。**不管句子多长，总共能找回的“词数”不超过 $`d`$。**
 
-`transformer_numpy.py` 里取 $`d=8`$、$`A=0.9\,Q`$（$`Q`$ 是一个旋转）、$`\sigma=0.05`$，算出来：
+**推导。** 把“大小约为 1 的随机数”说准确：$`x\in\mathbb{R}^n`$ 的分量互不相关、均值 0、方差 1，即 $`\mathbb{E}x = 0`$、$`\mathbb{E}xx^\top = I_n`$；误差 $`e\in\mathbb{R}^d`$ 和 $`x`$ 独立，$`\mathbb{E}e = 0`$、$`\mathbb{E}ee^\top = \sigma^2 I_d`$；看到的是 $`h = Mx + e`$。
+
+*第一步：最好的线性猜测。* 找 $`n\times d`$ 的矩阵 $`B`$，让 $`\hat x = Bh`$ 的均方误差最小。展开（$`\|v\|^2 = \mathrm{tr}(vv^\top)`$，迹和期望可交换）：
+
+```math
+\mathbb{E}\|x - Bh\|^2 = \mathrm{tr}\big(\Sigma_{xx} - B\Sigma_{hx} - \Sigma_{xh}B^\top + B\Sigma_{hh}B^\top\big),
+```
+
+其中 $`\Sigma_{xh} = \mathbb{E}xh^\top`$ 等。逐个算：
+
+```math
+\Sigma_{xh} = \mathbb{E}\big[x(Mx+e)^\top\big] = \mathbb{E}[xx^\top]M^\top + \mathbb{E}[xe^\top] = M^\top ,
+```
+
+```math
+\Sigma_{hh} = \mathbb{E}\big[(Mx+e)(Mx+e)^\top\big] = M \mathbb{E}[xx^\top]M^\top + M \mathbb{E}[xe^\top] + \mathbb{E}[ex^\top]M^\top + \mathbb{E}[ee^\top] = MM^\top + \sigma^2 I_d ,
+```
+
+（交叉项为 0：$`x, e`$ 独立且均值为 0。）目标是 $`B`$ 的二次函数，$`\Sigma_{hh}`$ 正定（$`\sigma>0`$），所以是严格凸的，梯度为 0 处就是最小值。用 $`\partial \mathrm{tr}(BC)/\partial B = C^\top`$ 和 $`\partial \mathrm{tr}(B\Sigma B^\top)/\partial B = 2B\Sigma`$（$`\Sigma`$ 对称）：
+
+```math
+-2\Sigma_{xh} + 2B\Sigma_{hh} = 0\quad\Rightarrow\quad B = \Sigma_{xh}\Sigma_{hh}^{-1} = M^\top(MM^\top + \sigma^2 I)^{-1} .
+```
+
+这就是上面的公式。它只用到二阶矩，所以对任何分布都是“最好的**线性**猜测”；如果 $`x, e`$ 是正态的，$`\mathbb{E}[x\mid h]`$ 本身就是线性的，它就是所有猜法里最好的。另一种写法：由 $`M^\top(MM^\top + \sigma^2 I) = (M^\top M + \sigma^2 I)M^\top`$，两边左乘 $`(M^\top M+\sigma^2I)^{-1}`$、右乘 $`(MM^\top+\sigma^2I)^{-1}`$，得 $`B = (M^\top M + \sigma^2 I)^{-1}M^\top`$，这是岭回归 $`\min_x \|h - Mx\|^2 + \sigma^2\|x\|^2`$ 的解。
+
+*第二步：$`R_{tt}`$ 为什么是“能找回的比例”。* 记 $`G = MM^\top + \sigma^2 I`$，$`R = BM = M^\top G^{-1}M`$。猜测本身的协方差：
+
+```math
+\mathrm{Cov}(\hat x) = B\Sigma_{hh}B^\top = M^\top G^{-1} G G^{-1}M = M^\top G^{-1}M = R .
+```
+
+误差 $`x - \hat x = (I - BM)x - Be`$，两部分独立，协方差相加：
+
+```math
+\mathrm{Cov}(x - \hat x) = (I-R)(I-R)^\top + \sigma^2 BB^\top = I - R - R^\top + \underbrace{R R^\top + \sigma^2BB^\top}_{= B G B^\top = R} = I - R .
+```
+
+（$`R`$ 对称；$`RR^\top + \sigma^2BB^\top = B(MM^\top + \sigma^2 I)B^\top = BGB^\top = R`$。）所以第 $`t`$ 个词原来的方差 1 被分成两份：猜出来的部分方差 $`R_{tt}`$，没猜出来的部分方差 $`1 - R_{tt}`$。$`R`$ 和 $`I-R`$ 都是协方差矩阵，都半正定，对角元非负，所以 $`R_{tt}\in[0,1]`$。
+
+*第三步：迹。* 做奇异值分解 $`M = U\Sigma V^\top`$（$`U`$ 是 $`d\times d`$ 正交阵，$`V`$ 是 $`n\times n`$ 正交阵，$`\Sigma`$ 是 $`d\times n`$，对角线上是 $`s_1,\dots,s_d`$）。$`G = U(\Sigma\Sigma^\top + \sigma^2 I)U^\top`$，
+
+```math
+R = V\Sigma^\top U^\top\cdot U(\Sigma\Sigma^\top+\sigma^2I)^{-1}U^\top\cdot U\Sigma V^\top = V \Sigma^\top(\Sigma\Sigma^\top+\sigma^2I)^{-1}\Sigma V^\top .
+```
+
+中间是 $`n\times n`$ 的对角阵，前 $`d`$ 个对角元是 $`s_i^2/(s_i^2+\sigma^2)`$，其余是 0。迹在相似变换下不变，所以 $`\mathrm{tr}R = \sum_{i=1}^{d} s_i^2/(s_i^2+\sigma^2)`$。每一项都小于 1，$`s_i = 0`$ 时为 0，因此 $`\mathrm{tr}R < \mathrm{rank} M \le d`$。
+
+`derivations_check.py` 用 40 万个样本做了蒙特卡洛（$`x`$ 故意取均匀分布，不是正态）：最小二乘拟合出的 $`B`$ 和公式相差 0.3%，$`\hat x`$ 和误差的样本协方差分别等于 $`R`$ 和 $`I-R`$。
+
+`transformer_numpy.py` 里取 $`d=8`$、$`A=0.9 Q`$（$`Q`$ 是一个旋转）、$`\sigma=0.05`$，算出来：
 
 | 句子长度 $`n`$ | 每个词能找回的比例（从第 1 个词到最后一个） | 总和 |
 |---|---|---|
@@ -81,7 +134,7 @@ $`s_i`$ 是 $`M`$ 的奇异值。**不管句子多长，总共能找回的“词
 
 ### 5.1.3 真 RNN 也逃不掉
 
-真 RNN 有非线性、有 LSTM 的门，能更聪明地决定记什么、忘什么，但交出去的仍是固定长度的向量。$`A`$ 的“大小”还有两难：特征值大于 1，状态和梯度越传越大（梯度爆炸）；小于 1，早期的词指数衰减（梯度消失）。Sutskever 等人发现把原句**倒过来读**效果更好，因为这样原句开头的词离译文开头更近。这是在给瓶颈打补丁。
+真 RNN 有非线性、有 LSTM 的门，能更聪明地决定记什么、忘什么，但交出去的仍是固定长度的向量。$`A`$ 的“大小”还有两难：在这个线性例子里，$`h_n`$ 里第 $`t`$ 个词的分量是 $`A^{n-t}b x_t`$，而 $`\|A^m\|^{1/m}\to\rho(A)`$（谱半径，即特征值绝对值的最大者）。谱半径小于 1，早期的词最终指数衰减；大于 1，一般会指数增长。梯度沿时间往回传时乘的是同样的矩阵，所以同样会消失或爆炸。注意这只是 $`m\to\infty`$ 的极限：谱半径小于 1 的矩阵，乘几次以后也可能先变大（非正规矩阵），而非线性的 RNN 要用范数的界来说。第 4 章 4.5 把这些说准确了。Sutskever 等人发现把原句**倒过来读**效果更好，因为这样原句开头的词离译文开头更近。这是在给瓶颈打补丁。
 
 Bahdanau、Cho、Bengio 2014 年的论文直接把这个固定长度的向量叫作**瓶颈**，并给出了办法：别只交最后一个状态。
 
@@ -114,7 +167,7 @@ Bahdanau 等人的做法是把编码器每一步的状态 $`h_1,\dots,h_n`$ **�
 - **值** $`v_j`$：每个条目真正的内容，比对上了就取走它（还是编码器的状态）。
 
 ```math
-\text{输出} = \sum_j \alpha_j\, v_j, \qquad \alpha = \mathrm{softmax}\big(\mathrm{score}(q, k_1), \dots, \mathrm{score}(q, k_n)\big).
+\text{输出} = \sum_j \alpha_j  v_j, \qquad \alpha = \mathrm{softmax}\big(\mathrm{score}(q, k_1), \dots, \mathrm{score}(q, k_n)\big).
 ```
 
 普通的字典（Python 的 `dict`）是这件事的极端情形：只有完全匹配的那一项权重是 1，其余是 0，取出来的就是那一项的值。注意力是**软**的字典：
@@ -159,7 +212,27 @@ q\cdot k=\sum_{u=1}^{d_k} q_u k_u ,
 \frac{\partial a}{\partial s} = \mathrm{diag}(a) - a a^\top ,
 ```
 
-$`a`$ 接近 one-hot 时这个矩阵接近 0，梯度传不回去，学不动。除以 $`\sqrt{d_k}`$ 正好把方差拉回 1。`attention_numpy.py` 用随机向量验证了这件事：$`d=4, 64, 512`$ 时点积的样本方差分别是 4.0、64.5、499.2，除以 $`\sqrt d`$ 之后都在 1 附近。
+$`a`$ 接近 one-hot 时这个矩阵接近 0，梯度传不回去，学不动。除以 $`\sqrt{d_k}`$ 正好把方差拉回 1。
+
+**把这几句话推一遍。**
+
+*方差。* 设 $`q_1,\dots,q_{d_k},k_1,\dots,k_{d_k}`$ 全部独立，均值 0，方差 1。每一项 $`\mathbb{E}[q_uk_u] = \mathbb{E}q_u \mathbb{E}k_u = 0`$，$`\mathbb{E}[(q_uk_u)^2] = \mathbb{E}q_u^2 \mathbb{E}k_u^2 = 1`$，所以方差是 1。不同的 $`u\ne v`$ 之间 $`\mathbb{E}[q_uk_uq_vk_v] = \mathbb{E}q_u \mathbb{E}k_u \mathbb{E}q_v \mathbb{E}k_v = 0`$，不相关，方差直接相加：$`\mathrm{Var}(q\cdot k) = d_k`$。除以 $`\sqrt{d_k}`$ 后方差是 $`d_k/d_k = 1`$。
+
+*雅可比。* softmax 的雅可比 $`\partial a_i/\partial s_j = a_i(\delta_{ij} - a_j)`$ 在第 3 章 3.7.1 推过（那里叫 $`p`$ 和 $`z`$）。
+
+*“接近 one-hot 时接近 0”的精确说法。* 对任意向量 $`v`$，
+
+```math
+v^\top J v = \sum_i a_i v_i^2 - \Big(\sum_i a_iv_i\Big)^2 ,
+```
+
+这正是“以 $`a`$ 为概率分布时 $`v`$ 的方差”，所以 $`\ge 0`$，$`J`$ 半正定。半正定矩阵的谱范数（最大特征值）不超过所有特征值之和，即迹：
+
+```math
+\|J\|_2 \le \mathrm{tr}J = \sum_i a_i(1-a_i) = 1 - \|a\|^2 .
+```
+
+如果最大的权重是 $`1-\eta`$，则 $`\|a\|^2 \ge (1-\eta)^2`$，$`\|J\|_2 \le 1-(1-\eta)^2 \le 2\eta`$。一个分数比其余高出 12 时（$`d_k = 64`$ 不缩放时很常见），$`\eta\approx 3e^{-12}\approx 2\times10^{-5}`$，梯度被乘上一个范数约 $`2.5\times10^{-5}`$ 的矩阵，基本传不回去。$`J\mathbf 1 = a - a(a^\top\mathbf 1) = 0`$，$`\mathbf 1`$ 是零特征向量，这又是“给所有分数加同一个数不改变 softmax”。`attention_numpy.py` 用随机向量验证了这件事：$`d=4, 64, 512`$ 时点积的样本方差分别是 4.0、64.5、499.2，除以 $`\sqrt d`$ 之后都在 1 附近。
 
 更一般地，可以把 $`\sqrt{d_k}`$ 换成任意“温度” $`\tau`$：$`\tau`$ 越小越专一（接近普通字典），越大越平均（什么都看一点）。
 
@@ -188,13 +261,13 @@ Q = XW_Q,\quad K = XW_K,\quad V = XW_V ,
 - **它不知道词序。** 用第 3 章的置换矩阵 $`P`$ 把词打乱，$`X`$ 变成 $`PX`$：
 
 ```math
-(PX)W_Q = P(XW_Q),\qquad \mathrm{softmax}\big(P S P^\top\big) = P\, \mathrm{softmax}(S)\, P^\top ,
+(PX)W_Q = P(XW_Q),\qquad \mathrm{softmax}\big(P S P^\top\big) = P  \mathrm{softmax}(S)  P^\top ,
 ```
 
 （第二个等式是因为按行 softmax 和同时打乱行、列可以交换顺序。）于是
 
 ```math
-\mathrm{SelfAttn}(PX) = P A P^\top \cdot P V = P\,(AV) = P\,\mathrm{SelfAttn}(X).
+\mathrm{SelfAttn}(PX) = P A P^\top \cdot P V = P (AV) = P \mathrm{SelfAttn}(X).
 ```
 
 打乱输入，输出只是跟着打乱。第 3 章的卷积只对**平移**等变，自注意力对**所有置换**都等变，也就是说它根本不知道谁在前谁在后。“我喝汤”和“汤喝我”在它眼里，每个词的输出一模一样（网页 ② 第一张表）。这个问题留给 5.7。
@@ -208,7 +281,7 @@ Q = XW_Q,\quad K = XW_K,\quad V = XW_V ,
 办法是多做几组。**多头注意力**把 $`Q, K, V`$ 的 $`d`$ 列切成 $`h`$ 份，每份 $`d/h`$ 列就是一个“头”，各算各的注意力，再拼回 $`d`$ 列，乘一个 $`d\times d`$ 的矩阵 $`W_O`$ 混在一起：
 
 ```math
-\mathrm{MultiHead}(X) = \big[\,\mathrm{head}_1 \;\; \mathrm{head}_2 \;\cdots\; \mathrm{head}_h\,\big]\, W_O, \qquad \mathrm{head}_i = \mathrm{Attention}(XW_Q^{(i)}, XW_K^{(i)}, XW_V^{(i)}) .
+\mathrm{MultiHead}(X) = \big[ \mathrm{head}_1 \;\; \mathrm{head}_2 \;\cdots\; \mathrm{head}_h \big]  W_O, \qquad \mathrm{head}_i = \mathrm{Attention}(XW_Q^{(i)}, XW_K^{(i)}, XW_V^{(i)}) .
 ```
 
 - **参数量不变。** $`W_Q, W_K, W_V, W_O`$ 一共 $`4d^2`$ 个数，分几个头只是怎么切。计算量也和单头差不多。
@@ -230,10 +303,10 @@ Q = XW_Q,\quad K = XW_K,\quad V = XW_V ,
 $`p_t`$ 是 $`d`$ 维向量，两维一组，第 $`i`$ 组是
 
 ```math
-\big(\sin(t\,\omega_i),\; \cos(t\,\omega_i)\big), \qquad \omega_i = \frac{1}{10000^{2i/d}},\quad i = 0,1,\dots,\tfrac d2 - 1 .
+\big(\sin(t \omega_i),\; \cos(t \omega_i)\big), \qquad \omega_i = \frac{1}{10000^{2i/d}},\quad i = 0,1,\dots,\tfrac d2 - 1 .
 ```
 
-频率 $`\omega_i`$ 从 1 一路降到接近 $`1/10000`$。把每一组 $`(\sin,\cos)`$ 看成单位圆上的一个点，位置 $`t`$ 就是把第 $`i`$ 只“钟”的指针拨到角度 $`t\,\omega_i`$：第一只钟大约 6.3 个位置转一圈，最后一只钟要几万个位置才转一圈。所有钟的读数合起来唯一地标出位置，有点像二进制计数（最低位翻得最勤），只不过是连续地转。
+频率 $`\omega_i`$ 从 1 一路降到接近 $`1/10000`$。把每一组 $`(\sin,\cos)`$ 看成单位圆上的一个点，位置 $`t`$ 就是把第 $`i`$ 只“钟”的指针拨到角度 $`t \omega_i`$：第一只钟大约 6.3 个位置转一圈，最后一只钟要几万个位置才转一圈。所有钟的读数合起来唯一地标出位置，有点像二进制计数（最低位翻得最勤），只不过是连续地转。
 
 ### 5.7.2 为什么是正弦余弦：挪 $`k`$ 位是一个旋转
 
@@ -249,7 +322,7 @@ $`p_t`$ 是 $`d`$ 维向量，两维一组，第 $`i`$ 组是
 右边的 2×2 矩阵只和 $`k`$ 有关，和 $`t`$ 无关。把 $`d/2`$ 组拼起来，
 
 ```math
-p_{t+k} = R_k\, p_t ,
+p_{t+k} = R_k  p_t ,
 ```
 
 $`R_k`$ 是由 $`d/2`$ 个 2×2 旋转拼成的分块对角矩阵。“往后数 $`k`$ 个位置”是一个固定的线性变换，模型的线性层有机会学会利用它。原论文正是这样解释这个选择的。
@@ -257,7 +330,7 @@ $`R_k`$ 是由 $`d/2`$ 个 2×2 旋转拼成的分块对角矩阵。“往后数
 两个推论（`transformer_numpy.py` 都检查了）：
 
 - 每个 $`p_t`$ 的长度都是 $`\sqrt{d/2}`$（每组贡献 $`\sin^2+\cos^2=1`$）。
-- $`p_s\cdot p_t = \sum_i \cos\big((s-t)\omega_i\big)`$，**只和距离 $`s-t`$ 有关**。
+- $`p_s\cdot p_t = \sum_i \cos\big((s-t)\omega_i\big)`$，**只和距离 $`s-t`$ 有关**。推导：第 $`i`$ 组贡献 $`\sin(s\omega_i)\sin(t\omega_i) + \cos(s\omega_i)\cos(t\omega_i)`$，由余弦的差角公式 $`\cos(\alpha-\beta) = \cos\alpha\cos\beta + \sin\alpha\sin\beta`$，它等于 $`\cos((s-t)\omega_i)`$。也可以用旋转来看：$`p_s\cdot p_t = p_0^\top R_s^\top R_t p_0 = p_0^\top R_{t-s}p_0`$，只依赖 $`t-s`$。
 
 原论文也试了“学出来的位置向量”，结果几乎一样；他们选正弦，是希望它能推广到比训练时更长的句子。
 
@@ -267,7 +340,7 @@ $`R_k`$ 是由 $`d/2`$ 个 2×2 旋转拼成的分块对角矩阵。“往后数
 - **RoPE（旋转位置编码）。** 苏剑林等 2021 年提出，现在很多大模型在用。它不往输入里加东西，而是在算注意力分数时，把位置 $`s`$ 的查询转 $`R_s`$、位置 $`t`$ 的键转 $`R_t`$。因为旋转矩阵满足 $`R_s^\top R_t = R_{t-s}`$，
 
 ```math
-(R_s q)\cdot(R_t k) = q^\top R_s^\top R_t\, k = q^\top R_{t-s}\, k ,
+(R_s q)\cdot(R_t k) = q^\top R_s^\top R_t  k = q^\top R_{t-s}  k ,
 ```
 
 &emsp;&emsp;分数只依赖相对位置 $`t-s`$。
@@ -324,6 +397,28 @@ LayerNorm               (5, 8)
 
 那个 $`I`$ 让梯度可以原样流回前面的层。几十层叠起来也训得动，和 ResNet（He 等，2015）是同一个想法。
 
+**跨很多层时。** 记第 $`m`$ 个子层为 $`x_{m+1} = x_m + F_m(x_m)`$，$`J_m = \partial F_m/\partial x_m`$（在当前的 $`x_m`$ 处取值）。链式法则逐层相乘（后面的层在左边）：
+
+```math
+\frac{\partial x_L}{\partial x_l} = (I + J_{L-1})(I+J_{L-2})\cdots(I+J_l) .
+```
+
+把乘积展开，每个因子里选 $`I`$ 或 $`J_m`$，一共 $`2^{L-l}`$ 项：
+
+```math
+\frac{\partial x_L}{\partial x_l} = I + \sum_{m} J_m + \sum_{m > m'} J_m J_{m'} + \cdots + J_{L-1}\cdots J_l ,
+```
+
+每一项对应一条“路径”：在哪些子层上走了 $`F`$，在哪些子层上走了直通的那条线。于是
+
+```math
+\bar x_l = \Big(\frac{\partial x_L}{\partial x_l}\Big)^\top \bar x_L = \bar x_L + \sum_m J_m^\top\bar x_L + \cdots ,
+```
+
+第一项是 $`\bar x_L`$ 原样传回来，不管中间隔了多少层。对比没有残差的 $`x_{m+1} = F_m(x_m)`$：乘积只有最后那一项 $`J_{L-1}\cdots J_l`$，若每个 $`\|J_m\|\le\gamma<1`$，它的范数不超过 $`\gamma^{L-l}`$，指数衰减。Veit、Wilber、Belongie 2016 年正是从这个展开出发，把残差网络看成许多长短不一的路径的集合，并发现训练时起作用的主要是短路径。
+
+残差不保证不爆炸：$`\|\prod(I+J_m)\| \le \prod(1+\|J_m\|) \le \exp\sum_m\|J_m\|`$，所以每个子层的 $`J_m`$ 最好一开始就很小。本章小 GPT 初始化时，把加回残差的两个矩阵 $`W_O, W_2`$ 在通常的标准差 $`1/\sqrt{\text{fan-in}}`$ 基础上再除以 $`\sqrt{2L}`$（$`2L`$ 是残差子层的总数），就是为了这个。GPT-2 的论文里也有同样思路的缩放：残差层的权重初始化时乘上 $`1/\sqrt N`$，$`N`$ 是残差层数。`derivations_check.py` 对 4 层的小例子核对了乘积公式、$`2^4 = 16`$ 项的展开和这个上界。
+
 ### 5.8.4 LayerNorm
 
 对**每个词自己的** $`d`$ 个数做标准化：减去平均值、除以标准差，再乘一组可学的 $`g`$、加一组 $`c`$：
@@ -332,7 +427,7 @@ LayerNorm               (5, 8)
 \mathrm{LN}(x) = g \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + c, \qquad \mu = \frac1d\sum_u x_u,\ \ \sigma^2 = \frac1d \sum_u (x_u-\mu)^2 .
 ```
 
-它让每层的输入保持在差不多的尺度上。一个直接的推论：给一个词的每个分量都加同一个数，或者都乘同一个正数，LayerNorm 的输出不变。（写代码时我第一次就是用“每个分量加 1”去测“改一个词会不会影响别的词”，结果什么都没变，原因就在这里。）
+它让每层的输入保持在差不多的尺度上。一个直接的推论：给一个词的每个分量都加同一个数，或者都乘同一个正数，LayerNorm 的输出不变（乘正数时严格说要 $`\varepsilon = 0`$，$`\varepsilon`$ 很小时近似不变）。它的反向传播在 5.12.2 推导，结论是：梯度在这两个“不变”的方向上的分量为 0。（写代码时我第一次就是用“每个分量加 1”去测“改一个词会不会影响别的词”，结果什么都没变，原因就在这里。）
 
 和常见的 BatchNorm 对比：BatchNorm 是对一批样本的同一个特征做标准化，LayerNorm 是对一个样本自己的所有特征做标准化，和批大小、句子长度都无关。
 
@@ -358,13 +453,19 @@ LayerNorm               (5, 8)
 |---|---|---|---|
 | 自注意力 | $`O(n^2 d)`$ | $`O(1)`$ | $`O(1)`$ |
 | RNN | $`O(n d^2)`$ | $`O(n)`$ | $`O(n)`$ |
-| 卷积 | $`O(k\, n d^2)`$ | $`O(1)`$ | $`O(\log_k n)`$（空洞卷积） |
+| 卷积 | $`O(k  n d^2)`$ | $`O(1)`$ | $`O(\log_k n)`$（空洞卷积） |
 
 - **并行。** RNN 算 $`h_t`$ 必须等 $`h_{t-1}`$，$`n`$ 步串行；注意力所有位置一次算完，正好适合 GPU。这是 Transformer 能训得这么大的主要原因之一。
 - **路径长度。** 第 1 个词的信息传到第 $`n`$ 个词，RNN 要经过 $`n`$ 次更新，一路衰减（5.1 的例子）；自注意力一步直达。
 - **代价是 $`n^2`$。** 注意力表是 $`n\times n`$ 的，句子长度翻倍，表大四倍。
 
-具体算一下一个块里的乘法次数：注意力表部分（$`QK^\top`$ 和乘 $`V`$）是 $`2n^2 d`$，其余矩阵乘法（Q/K/V/O 和前馈）是 $`n(4d^2 + 2d\,d_{ff})`$。两者在
+具体算一下一个块里的乘法次数。规则：$`(a\times b)`$ 的矩阵乘 $`(b\times c)`$ 的矩阵，结果有 $`ac`$ 个数，每个数是 $`b`$ 次乘法，共 $`abc`$ 次。
+
+- Q、K、V、O 四个投影：每个是 $`(n\times d)(d\times d)`$，共 $`4nd^2`$。
+- 前馈：$`(n\times d)(d\times d_{ff})`$ 和 $`(n\times d_{ff})(d_{ff}\times d)`$，共 $`2nd d_{ff}`$。
+- 注意力表：每个头 $`Q^{(i)}K^{(i)\top}`$ 是 $`(n\times d_h)(d_h\times n)`$，$`n^2d_h`$ 次；$`A^{(i)}V^{(i)}`$ 是 $`(n\times n)(n\times d_h)`$，又是 $`n^2d_h`$ 次。$`h`$ 个头加起来 $`2hn^2d_h = 2n^2d`$。
+
+所以注意力表部分是 $`2n^2 d`$，其余是 $`n(4d^2 + 2d d_{ff})`$。令两者相等并两边除以 $`2nd`$：$`n = 2d + d_{ff}`$。也就是说两者在
 
 ```math
 n = 2d + d_{ff}
@@ -418,6 +519,22 @@ $`e^{-\infty} = 0`$，softmax 之后右上三角的权重全是 0，每个词只
 
 最小化 $`\mathcal L`$ 就是在最大化整段文字的似然。语言模型就是一个对文字的概率分布，GPT 用“一个词一个词地条件概率”去表示它。
 
+**把这两步写清楚。** 链式法则那一行就是条件概率的定义 $`p(a,b) = p(a)p(b\mid a)`$ 反复用 $`n`$ 次再取对数。$`\mathcal L`$ 只包含 $`t = 1,\dots,n`$ 的条件项，所以 $`-n\mathcal L = \log p(x_2,\dots,x_{n+1}\mid x_1)`$，最小化 $`\mathcal L`$ 等于最大化“给定第一个词，后面整段的条件似然”。
+
+另一个角度看它在逼近什么。固定一个上文 $`c`$，训练文本里跟在 $`c`$ 后面的词有一个经验分布 $`\hat p(\cdot\mid c)`$；在这些位置上平均的损失是交叉熵 $`-\sum_w \hat p(w\mid c)\log p_\theta(w\mid c)`$。把它拆开：
+
+```math
+-\sum_w \hat p(w)\log p_\theta(w) = \underbrace{-\sum_w \hat p(w)\log\hat p(w)}_{\text{熵 } H(\hat p)} + \underbrace{\sum_w \hat p(w)\log\frac{\hat p(w)}{p_\theta(w)}}_{\mathrm{KL}(\hat p \| p_\theta)} .
+```
+
+熵和模型无关，所以训练是在最小化 KL 散度。KL 非负：由 $`\log`$ 的凹性（Jensen 不等式），
+
+```math
+-\mathrm{KL}(\hat p\|p_\theta) = \sum_w \hat p(w)\log\frac{p_\theta(w)}{\hat p(w)} \le \log\sum_w \hat p(w)\frac{p_\theta(w)}{\hat p(w)} = \log\sum_{w: \hat p(w)>0} p_\theta(w) \le \log 1 = 0 ,
+```
+
+等号当且仅当 $`p_\theta = \hat p`$。所以损失的下限是数据本身的熵：同一个上文后面本来就可能接不同的词时，损失不可能降到 0。小 GPT 的训练文本里大部分上文后面只跟一个字，熵接近 0，所以损失能降到 0.04。
+
 一个参照：完全不会、均匀乱猜时损失是 $`\ln V`$。小 GPT 的 $`V=260`$，起点约 $`\ln 260 \approx 5.56`$。
 
 ### 5.11.3 生成
@@ -454,26 +571,156 @@ $`e^{-\infty} = 0`$，softmax 之后右上三角的权重全是 0，每个词只
 
 ### 5.12.2 反向传播
 
-整个网络由第 3 章已经见过的零件（矩阵乘法、ReLU、softmax + 交叉熵、残差的加法）和三个新零件组成。新零件的反向公式：
+整个网络由第 3 章已经见过的零件（矩阵乘法、ReLU、softmax + 交叉熵、残差的加法）和三个新零件组成：注意力里按行的 softmax、点积表 $`QK^\top`$、LayerNorm。下面把一个完整的注意力子层从输出一路推回输入和每个权重。记号沿用第 3 章 3.8.1：$`\bar Y = \partial\mathcal L/\partial Y`$，形状和 $`Y`$ 相同；推导用微分写法 $`\mathrm{d}\mathcal L = \langle \bar Y, \mathrm{d}Y\rangle`$ 和那里的两条移项规则 $`\langle A, BC\rangle = \langle AC^\top, B\rangle = \langle B^\top A, C\rangle`$。
 
-- **注意力的 softmax。** 每一行 $`a = \mathrm{softmax}(s)`$，已知 $`\partial\mathcal L/\partial a`$，则
-
-```math
-\frac{\partial \mathcal L}{\partial s} = a \odot \Big(\frac{\partial \mathcal L}{\partial a} - \Big\langle \frac{\partial \mathcal L}{\partial a},\, a\Big\rangle\Big).
-```
-
-&emsp;&emsp;这就是 5.4 里 $`\mathrm{diag}(a) - aa^\top`$ 乘上去的结果。被掩码挡住的位置 $`a_j=0`$，梯度自动是 0。
-
-- **点积表。** $`S = QK^\top/\sqrt{d_k}`$，所以 $`\partial\mathcal L/\partial Q = (\partial\mathcal L/\partial S)\,K/\sqrt{d_k}`$，$`\partial\mathcal L/\partial K = (\partial\mathcal L/\partial S)^\top Q/\sqrt{d_k}`$。
-- **LayerNorm。** 记 $`\hat x = (x-\mu)/\sigma`$，$`\delta = g\odot \partial\mathcal L/\partial y`$，则
+**前向，逐步写出形状。** 一段 $`n`$ 个词，$`d`$ 维，$`h`$ 个头，每头 $`d_h = d/h`$ 维。Pre-LN 的注意力子层是：
 
 ```math
-\frac{\partial\mathcal L}{\partial x} = \frac{1}{\sigma}\Big(\delta - \overline{\delta} - \hat x\, \overline{\delta \odot \hat x}\Big),
+\begin{aligned}
+Z &= \mathrm{LN}(X) && n\times d\\
+Q &= ZW_Q,\quad K = ZW_K,\quad V = ZW_V && n\times d\ \ (W_\cdot:\ d\times d)\\
+S^{(i)} &= Q^{(i)}K^{(i)\top}/\sqrt{d_h} + M && n\times n\ \ (\text{第 } i \text{ 个头，取 } Q,K \text{ 的第 } i \text{ 段 } d_h \text{ 列})\\
+A^{(i)} &= \mathrm{softmax}_{\text{行}}(S^{(i)}) && n\times n\\
+H^{(i)} &= A^{(i)} V^{(i)} && n\times d_h\\
+H &= \big[H^{(1)}\ \cdots\ H^{(h)}\big] && n\times d\\
+Y &= X + HW_O && n\times d
+\end{aligned}
 ```
 
-&emsp;&emsp;上划线表示对这个词的 $`d`$ 个分量取平均。两个减项分别来自“减均值”和“除标准差”。
+$`M`$ 是因果掩码：$`j>i`$ 处为 $`-\infty`$，其余为 0。它是常数，没有梯度。已知 $`\bar Y`$（来自上面的层），从下往上一行一行倒推。
 
-**梯度检查。** 用一个很小的模型（$`d=8`$、2 层、2 个头），对每个参数抽几个分量，用 $`\big(\mathcal L(\theta+\varepsilon) - \mathcal L(\theta-\varepsilon)\big)/2\varepsilon`$ 算数值导数，和手写的反向比：最大相对误差 $`2.8\times 10^{-7}`$。
+**第 1 步：输出投影和残差。** $`Y = X + HW_O`$，$`\mathrm{d}Y = \mathrm{d}X + \mathrm{d}H W_O + H \mathrm{d}W_O`$。代入：
+
+```math
+\langle \bar Y, \mathrm{d}H W_O\rangle = \langle \bar Y W_O^\top, \mathrm{d}H\rangle,\qquad \langle \bar Y, H \mathrm{d}W_O\rangle = \langle H^\top\bar Y, \mathrm{d}W_O\rangle ,
+```
+
+所以
+
+```math
+\bar W_O = H^\top \bar Y\ \ (d\times d),\qquad \bar H = \bar Y W_O^\top\ \ (n\times d),
+```
+
+而 $`\mathrm{d}X`$ 那一项说明 $`\bar X`$ 里有一份原样的 $`\bar Y`$（残差的直通路，5.8.3）。$`X`$ 还通过 LN 被用了一次，那一份在第 6 步加上。
+
+**第 2 步：拆成各个头。** 拼接只是把列排在一起，$`\bar H^{(i)}`$ 就是 $`\bar H`$ 的第 $`i`$ 段 $`d_h`$ 列。下面第 3–5 步对每个头分别做，省掉上标 $`(i)`$。
+
+**第 3 步：$`H = AV`$。** $`\mathrm{d}H = \mathrm{d}A V + A \mathrm{d}V`$，
+
+```math
+\langle \bar H, \mathrm{d}A V\rangle = \langle \bar H V^\top, \mathrm{d}A\rangle,\qquad \langle \bar H, A \mathrm{d}V\rangle = \langle A^\top \bar H, \mathrm{d}V\rangle ,
+```
+
+```math
+\bar A = \bar H V^\top\ \ (n\times d_h)(d_h\times n) = n\times n,\qquad \bar V = A^\top \bar H\ \ (n\times n)(n\times d_h) = n\times d_h .
+```
+
+下标写法：$`\bar V_{j,:} = \sum_i A_{ij}\bar H_{i,:}`$，第 $`j`$ 个词的值被所有查询 $`i`$ 按权重 $`A_{ij}`$ 取走过，梯度就按同样的权重收回来。
+
+**第 4 步：按行的 softmax。** 第 $`i`$ 行 $`a = A_{i,:}`$ 只依赖 $`s = S_{i,:}`$，各行互不相干，所以逐行做 VJP。由 5.4 的雅可比 $`J = \mathrm{diag}(a) - aa^\top`$（推导见第 3 章 3.7.1），
+
+```math
+\bar s = J^\top \bar a = \mathrm{diag}(a)\bar a - a(a^\top\bar a) = a\odot\big(\bar a - \langle \bar a, a\rangle\mathbf 1\big) .
+```
+
+写成整张表：
+
+```math
+\bar S = A\odot\Big(\bar A - \big(\textstyle\sum_j \bar A_{ij}A_{ij}\big)_{i} \mathbf 1^\top\Big),
+```
+
+括号里第二项是一个 $`n\times 1`$ 的列（每行一个数）广播到 $`n`$ 列。两个推论：
+
+- **每行和为 0。** $`\sum_j \bar S_{ij} = \sum_j a_j\bar a_j - \langle\bar a, a\rangle\sum_j a_j = 0`$。原因和第 3 章 3.7.1 一样：给一行分数都加同一个数，softmax 不变，所以梯度和 $`\mathbf 1`$ 正交。
+- **被掩码挡住的位置梯度为 0。** 那里 $`a_j = 0`$，乘上去就是 0。掩码本身是常数，梯度不必穿过它。
+
+**第 5 步：点积表。** $`S = QK^\top/\sqrt{d_h} + M`$，$`\mathrm{d}S = (\mathrm{d}Q K^\top + Q \mathrm{d}K^\top)/\sqrt{d_h}`$。
+
+```math
+\langle \bar S, \mathrm{d}Q K^\top\rangle = \langle \bar S K, \mathrm{d}Q\rangle,\qquad
+\langle \bar S, Q \mathrm{d}K^\top\rangle = \langle Q^\top\bar S, \mathrm{d}K^\top\rangle = \langle \bar S^\top Q, \mathrm{d}K\rangle ,
+```
+
+（最后一步用了 $`\langle A, B^\top\rangle = \langle A^\top, B\rangle`$。）所以
+
+```math
+\bar Q = \frac{\bar S K}{\sqrt{d_h}}\ \ (n\times n)(n\times d_h),\qquad \bar K = \frac{\bar S^\top Q}{\sqrt{d_h}}\ \ (n\times n)(n\times d_h) .
+```
+
+**顺带的发现：键的偏置没用。** 如果算键时加了偏置，$`K = ZW_K + \mathbf 1 b_K^\top`$，那么 $`\bar b_K = \bar K^\top\mathbf 1 = \sum_j \bar K_{j,:}`$。由第 5 步，
+
+```math
+\sum_j \bar K_{j,:} = \frac{1}{\sqrt{d_h}}\sum_j\sum_i \bar S_{ij}  Q_{i,:} = \frac{1}{\sqrt{d_h}}\sum_i \Big(\sum_j \bar S_{ij}\Big) Q_{i,:} = 0 ,
+```
+
+因为每行 $`\bar S`$ 的和是 0。直接看前向也明白：$`b_K`$ 让第 $`i`$ 行的每个分数都加上同一个数 $`q_i\cdot b_K/\sqrt{d_h}`$，softmax 把它吃掉了。所以 $`b_K`$ 不影响输出，梯度恒为 0。查询的偏置 $`b_Q`$ 就不一样，它给第 $`j`$ 列加 $`b_Q\cdot k_j/\sqrt{d_h}`$，各列不同，是有用的。
+
+**第 6 步：回到 $`Z`$，再穿过 LayerNorm。** $`Q, K, V`$ 都由同一个 $`Z`$ 算出来。把各头的 $`\bar Q^{(i)}`$ 拼回 $`n\times d`$ 的 $`\bar Q`$（$`\bar K, \bar V`$ 同理），由第 3 章 3.8.2 的全连接公式：
+
+```math
+\bar W_Q = Z^\top\bar Q,\quad \bar W_K = Z^\top\bar K,\quad \bar W_V = Z^\top \bar V\qquad (d\times n)(n\times d),
+```
+
+```math
+\bar Z = \bar Q W_Q^\top + \bar K W_K^\top + \bar V W_V^\top \qquad (n\times d).
+```
+
+$`\bar Z`$ 是三项之和，因为 $`Z`$ 被用了三次（第 3 章 3.8.1 的第 2 点）。再由下面的 LayerNorm 公式从 $`\bar Z`$ 得到 $`\bar X_{\mathrm{LN}}`$，最后
+
+```math
+\bar X = \bar Y + \bar X_{\mathrm{LN}} .
+```
+
+前馈子层的反向是两个全连接层夹一个 ReLU，第 3 章已经推过；它同样是“直通的一份 + 走子层的一份”。
+
+**LayerNorm 的推导。** 对一个词的 $`d`$ 维向量 $`x`$（各个词互不相干），
+
+```math
+\mu = \frac1d\sum_u x_u,\qquad \sigma = \sqrt{\frac1d\sum_u (x_u-\mu)^2 + \varepsilon},\qquad \hat x = \frac{x - \mu\mathbf 1}{\sigma},\qquad y = g\odot\hat x + c .
+```
+
+先处理最外层：$`\mathrm{d}y = g\odot\mathrm{d}\hat x + \hat x\odot\mathrm{d}g + \mathrm{d}c`$，所以 $`\bar g = \bar y\odot\hat x`$、$`\bar c = \bar y`$（一批里对所有词求和，因为 $`g, c`$ 是共用的），以及 $`\bar{\hat x} = g\odot\bar y`$，记作 $`\delta`$。
+
+再求 $`\mathrm{d}\hat x`$。由商的微分，
+
+```math
+\mathrm{d}\hat x = \frac{\mathrm{d}x - \mathrm{d}\mu \mathbf 1}{\sigma} - \frac{(x-\mu\mathbf 1) \mathrm{d}\sigma}{\sigma^2} = \frac{1}{\sigma}\Big(\mathrm{d}x - \mathrm{d}\mu \mathbf 1 - \hat x \mathrm{d}\sigma\Big) .
+```
+
+其中 $`\mathrm{d}\mu = \frac1d\sum_u \mathrm{d}x_u`$。对 $`\sigma^2 = \frac1d\sum_u(x_u-\mu)^2 + \varepsilon`$ 求微分：
+
+```math
+2\sigma \mathrm{d}\sigma = \frac2d\sum_u (x_u - \mu)(\mathrm{d}x_u - \mathrm{d}\mu) = \frac2d\sum_u (x_u-\mu) \mathrm{d}x_u ,
+```
+
+第二个等号是因为 $`\sum_u (x_u - \mu) = 0`$，$`\mathrm{d}\mu`$ 那一项消失。两边除以 $`2\sigma`$：$`\mathrm{d}\sigma = \frac1d\sum_u \hat x_u \mathrm{d}x_u`$。（$`\varepsilon`$ 是常数，不影响这一步，所以下面的公式对 $`\varepsilon>0`$ 也精确成立。）
+
+代入 $`\mathrm{d}\mathcal L = \langle\delta, \mathrm{d}\hat x\rangle`$：
+
+```math
+\langle\delta,\mathrm{d}\hat x\rangle = \frac1\sigma\Big(\langle\delta,\mathrm{d}x\rangle - \Big(\sum_u\delta_u\Big)\frac1d\sum_u \mathrm{d}x_u - \langle\delta,\hat x\rangle\frac1d\sum_u\hat x_u \mathrm{d}x_u\Big)
+= \Big\langle \frac1\sigma\big(\delta - \overline{\delta} \mathbf 1 - \overline{\delta\odot\hat x}\ \hat x\big),\ \mathrm{d}x\Big\rangle ,
+```
+
+上划线表示对 $`d`$ 个分量取平均。于是
+
+```math
+\bar x = \frac{1}{\sigma}\Big(\delta - \overline{\delta} \mathbf 1 - \overline{\delta\odot\hat x}\ \hat x\Big),\qquad \delta = g\odot\bar y .
+```
+
+两个减项分别来自“减均值”和“除标准差”。
+
+**几何意义。** 取 $`\varepsilon = 0`$。这时 $`\hat x`$ 和 $`\mathbf 1`$ 正交（$`\sum_u\hat x_u = 0`$），而且 $`\|\hat x\|^2 = d`$（$`\hat x`$ 的方差是 1）。$`\delta`$ 在 $`\mathbf 1`$ 方向上的投影是 $`\frac{\langle\delta,\mathbf 1\rangle}{\|\mathbf 1\|^2}\mathbf 1 = \overline\delta \mathbf 1`$，在 $`\hat x`$ 方向上的投影是 $`\frac{\langle\delta,\hat x\rangle}{\|\hat x\|^2}\hat x = \overline{\delta\odot\hat x}\ \hat x`$。所以
+
+```math
+\bar x = \frac1\sigma \Pi^\perp\delta ,\qquad \Pi^\perp = \text{到 } \mathrm{span}\{\mathbf 1, \hat x\} \text{ 的正交补上的正交投影} .
+```
+
+这和 5.8.4 说的不变性正好对上：$`x`$ 沿 $`\mathbf 1`$ 方向挪（每个分量加同一个数）或沿 $`x - \mu\mathbf 1`$ 方向伸缩（$`\varepsilon=0`$ 时），LN 的输出不变，所以梯度在这两个方向上的分量为 0。$`\varepsilon>0`$ 时伸缩不变只是近似的，上面的公式仍然精确，只是 $`\|\hat x\|^2`$ 略小于 $`d`$，第二个减项不再恰好是投影。
+
+**和代码的对应。** `mini_gpt_numpy.py` 的 `backward` 一行对一行就是这六步：`dP = do @ v.T` 是第 3 步的 $`\bar A`$，`dS = P * (dP - (dP * P).sum(-1, keepdims=True))` 是第 4 步，`dq = dS @ k`、`dk = dS.T @ q` 是第 5 步（缩放 $`1/\sqrt{d_h}`$ 先乘进了 `dS`），`da = da + dt @ W.T` 的循环是第 6 步的三项相加，`ln_bwd` 是 LayerNorm 公式。
+
+**梯度检查。** `derivations_check.py` 对一个带 LN、残差、因果掩码、2 个头的注意力子层，用有限差分核对了对 $`X, W_Q, W_K, W_V, W_O, b_Q, g, c`$ 的梯度（最大相对误差 $`6\times10^{-10}`$），并检查了：每个头的 $`\bar S`$ 每行和为 0、被挡住的位置为 0、$`\bar b_K`$ 恒为 0、$`b_K`$ 换成任何值输出都不变、$`\varepsilon=0`$ 时 LN 的 $`\bar x`$ 等于上面的投影公式。整个小 GPT 也做了检查：用一个很小的模型（$`d=8`$、2 层、2 个头），对每个参数抽几个分量，用 $`\big(\mathcal L(\theta+\varepsilon) - \mathcal L(\theta-\varepsilon)\big)/2\varepsilon`$ 算数值导数，和手写的反向比，最大相对误差 $`2.8\times 10^{-7}`$。
 
 ### 5.12.3 训练
 
@@ -528,12 +775,14 @@ Adam，学习率 $`3\times10^{-3}`$（前 100 步线性升上来，之后余弦�
 python code/05-transformer/attention_numpy.py
 python code/05-transformer/transformer_numpy.py
 python code/05-transformer/mini_gpt_numpy.py      # 约一两分钟
+python code/05-transformer/derivations_check.py   # 本章推导出的公式逐条数值核对（30 项，一秒）
 ```
 
 它们检查的东西：
 
 - `attention_numpy.py`：矩阵写法和逐个词循环算出来的注意力一致；每行权重和为 1；自注意力对置换等变；因果掩码下改后面的词不影响前面的输出；随机向量点积的方差是 $`d`$。网页 ① 默认例子的数也是它算的。
 - `transformer_numpy.py`：瓶颈例子里“能找回的总量”不超过 $`d`$；单头注意力是多头的特例；拼接乘 $`W_O`$ 等于各头分别贡献再相加；$`p_{t+k}=R_k p_t`$；位置点积只和距离有关；加了位置编码以后不再置换等变；LayerNorm 和前馈只作用在单个词上；因果块不泄露后文；GPT-2 small 的参数量正好是 124,439,808。
+- `derivations_check.py`：瓶颈里最好的线性猜测和 $`R`$、$`I-R`$ 的协方差（蒙特卡洛）；softmax 雅可比半正定、$`\|J\|\le 1-\|a\|^2`$；按行 softmax 的置换恒等式；位置编码点积；残差的乘积展开；乘法次数持平点；交叉熵 = 熵 + KL；LayerNorm 的反向和投影形式；一层完整注意力子层对所有权重的梯度，$`\bar S`$ 行和为 0，$`b_K`$ 没用。
 - `mini_gpt_numpy.py`：手写反向和有限差分一致；因果掩码不泄露后文；训练后损失降到 0.3 以下、至少背出 16 首。加 `--export` 会重新生成网页 ④ 用的权重。
 
 **几道可以自己动手的题：**
@@ -544,6 +793,9 @@ python code/05-transformer/mini_gpt_numpy.py      # 约一两分钟
 4. 按 5.8 的写法，数一数 GPT-2 small（$`d=768`$、12 层、$`d_{ff}=3072`$、词表 50257、上下文 1024，输出层和词嵌入共用）的参数，和 124,439,808 对一下。词嵌入占了多少？
 5. 在 `mini_gpt_numpy.py` 里把位置嵌入去掉（`forward` 里不加 `p["pos"]`），重新训练。它还能背出多少首？逗号、句号还放得对吗？和 5.7.3 最后一条对照着想想。
 6. 把训练文本换成别的（比如你自己的笔记），看它能学到什么。字太多时，词表和参数都会变大，训练也会变慢。
+7. 照 5.12.2 的六步，推出前馈子层 $`x\leftarrow x + \mathrm{ReLU}(\mathrm{LN}(x)W_1+b_1)W_2 + b_2`$ 的反向，和 `mini_gpt_numpy.py` 的 `backward` 对一下。
+8. 5.12.2 说 $`b_K`$ 没用。值的偏置 $`b_V`$ 有没有用？（提示：每行权重和为 1，$`A(V + \mathbf 1 b_V^\top) = AV + \mathbf 1 b_V^\top`$。它和 $`W_O`$ 后面的偏置是什么关系？）
+9. 5.1.2 里如果 $`x`$ 的协方差不是 $`I`$ 而是 $`\Sigma`$，最好的线性猜测变成什么？
 
 ---
 
@@ -563,6 +815,7 @@ python code/05-transformer/mini_gpt_numpy.py      # 约一两分钟
 - Radford 等 (2019), *Language Models are Unsupervised Multitask Learners*（GPT-2），论文和代码：<https://github.com/openai/gpt-2>
 - Brown 等 (2020), *Language Models are Few-Shot Learners*（GPT-3）：<https://arxiv.org/abs/2005.14165>
 - Xiong 等 (2020), *On Layer Normalization in the Transformer Architecture*：<https://arxiv.org/abs/2002.04745>
+- Veit, Wilber & Belongie (2016), *Residual Networks Behave Like Ensembles of Relatively Shallow Networks*：<https://arxiv.org/abs/1605.06431>
 - Su 等 (2021), *RoFormer: Enhanced Transformer with Rotary Position Embedding*：<https://arxiv.org/abs/2104.09864>
 - Haviv 等 (2022), *Transformer Language Models without Positional Encodings Still Learn Positional Information*：<https://arxiv.org/abs/2203.16634>
 
